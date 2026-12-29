@@ -1,12 +1,13 @@
-import { lessonFor, lessonProgress, answerLesson, lessonStage, advanceLessonStage } from './lessons.js';
+import { lessonFor, lessonProgress, checkpointQuestions, resetCheckpoint, answerLesson, lessonStage, advanceLessonStage } from './lessons.js';
 import { lessonCoverage } from './lesson-coverage.js';
 
-export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, practiceOral }) {
+export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, generateQuiz, generateExam, gradeExam, practiceOral }) {
   const page = document.createElement('section'); page.id = 'page-lesson'; page.className = 'page'; page.hidden = true;
   const panel = document.getElementById('course-panel'); panel.insertBefore(page, panel.querySelector('footer'));
   let selectedId, selectedTitle;
   let generating = false;
   let generationError = '';
+  let showExam = false;
   const element = (tag, text, parent, className = '') => {
     const node = document.createElement(tag); node.className = className;
     if (text) renderText(node, text); parent.append(node); return node;
@@ -22,6 +23,7 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     button('← Tilbage til læseplanen', page, () => showPage('chat'));
     element('p', 'LÆS · FORSTÅ · PRØV SELV', page, 'eyebrow');
     const heading = element('h1', selectedTitle, page); heading.tabIndex = -1;
+    if (showExam) { renderExam(course); return; }
     const coverage = lessonCoverage(selectedId);
     if (coverage) {
       const scope = element('section', '', page, 'card');
@@ -55,20 +57,22 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
       button('Jeg har læst teorien · Start de 5 spørgsmål →', page, () => { progress.started = true; persist(); render(); }, 'primary'); return;
     }
     const quiz = element('section', '', page, 'card lesson-quiz');
+    const questions = checkpointQuestions(course, selectedId);
     if (progress.index >= 5) {
       const correct = progress.answers.filter(answer => answer.correct).length;
       element('h2', `Quizzen er færdig · ${correct} af 5 rigtige i dette forløb`, quiz);
-      element('p', correct === 5 ? 'Du klarede spørgsmålene til denne læsedel.' : 'Læs forklaringerne til de spørgsmål, der drillede, og prøv gerne igen.', quiz);
-      for (const [index, question] of lesson.questions.entries()) {
+      element('p', correct === 5 ? 'Du klarede denne læsedel og kan fortsætte.' : 'Læs forklaringerne. Derefter får du fem nye spørgsmål om samme læsedel, så du skal forstå stoffet frem for at huske facit.', quiz);
+      for (const [index, question] of questions.entries()) {
         element('h3', `${progress.answers[index]?.correct ? '✓' : '↻'} ${question.question}`, quiz);
         element('p', question.explanation, quiz);
       }
-      button('Læs og prøv igen', quiz, () => { course.lessons[stage?.key || selectedId] = { version: lesson.version, started: false, answers: [], index: 0, previous: progress.answers }; persist(); render(); });
-      if (stage && stage.index < stage.total - 1) button('Læs næste del af emnet →', quiz, () => { if (advanceLessonStage(course, selectedId)) { persist(); render(); if (!lessonFor(selectedId, course)) createAiLesson(); } }, 'primary');
+      if (correct < 5) button(generating ? 'Laver nye spørgsmål …' : 'Prøv fem nye spørgsmål →', quiz, () => createNewQuiz(lesson, progress), 'primary').disabled = generating;
+      else if (stage && stage.index < stage.total - 1) button('Læs næste del af emnet →', quiz, () => { if (advanceLessonStage(course, selectedId)) { persist(); render(); if (!lessonFor(selectedId, course)) createAiLesson(); } }, 'primary');
+      else if (stage) button('Start 5 svære eksamensspørgsmål →', quiz, () => { showExam = true; render(); if (!course.examCheckpoints?.[selectedId]) createExam(); }, 'primary');
       else button('Øv mundtligt på engelsk →', quiz, () => practiceOral(selectedTitle));
       return;
     }
-    const index = progress.index, question = lesson.questions[index], answer = progress.answers[index];
+    const index = progress.index, question = questions[index], answer = progress.answers[index];
     element('p', `Spørgsmål ${index + 1} af 5`, quiz, 'eyebrow');
     element('h2', question.question, quiz);
     const form = element('form', '', quiz), group = element('fieldset', '', form);
@@ -88,6 +92,73 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     }
     heading.focus({ preventScroll: true });
   }
+  async function createNewQuiz(lesson, progress) {
+    if (generating) return;
+    const id = selectedId, course = activeCourse();
+    const previous = [...(progress.previousQuestions || []), ...checkpointQuestions(course, id).map(item => item.question)];
+    generating = true; generationError = ''; render();
+    try {
+      const questions = await generateQuiz(id, selectedTitle, lesson, previous);
+      if (activeCourse() !== course || selectedId !== id) return;
+      resetCheckpoint(course, id, questions); persist();
+    } catch (error) { generationError = error.message || 'Nye spørgsmål kunne ikke laves. Prøv igen.'; }
+    finally { generating = false; if (selectedId === id) render(); }
+  }
+  function renderExam(course) {
+    button('← Til læsedelen', page, () => { showExam = false; render(); });
+    const panel = element('section', '', page, 'card lesson-quiz');
+    element('h2', 'Fem svære eksamensspørgsmål', panel);
+    element('p', 'Svar med dine egne ord på engelsk. Den lokale AI giver vejledende feedback på fagligt indhold og viser et eksempel på et svar.', panel, 'hint');
+    if (generationError) element('p', generationError, panel, 'hint');
+    const exam = course.examCheckpoints?.[selectedId];
+    if (!exam) { button(generating ? 'Laver spørgsmål …' : 'Lav eksamensspørgsmål →', panel, createExam, 'primary').disabled = generating; return; }
+    if (exam.index >= 5) {
+      const correct = exam.answers.filter(item => item?.grade?.correct).length;
+      element('h3', `${correct} af 5 fagligt dækkende svar`, panel);
+      for (const [index, item] of exam.questions.entries()) {
+        element('h3', `${index + 1}. ${item.question}`, panel);
+        element('p', `Dit svar: ${exam.answers[index]?.answer || ''}`, panel);
+        element('p', `Feedback: ${exam.answers[index]?.grade?.feedback || ''}`, panel);
+        element('p', `Eksempelsvar: ${exam.answers[index]?.grade?.modelAnswer || ''}`, panel);
+      }
+      button('Øv videre mundtligt på engelsk →', panel, () => practiceOral(selectedTitle), 'primary');
+      return;
+    }
+    const index = exam.index, question = exam.questions[index], answered = exam.answers[index];
+    element('p', `Eksamensspørgsmål ${index + 1} af 5`, panel, 'eyebrow');
+    element('h3', question.question, panel);
+    if (answered) {
+      element('p', `Dit svar: ${answered.answer}`, panel);
+      element('p', `Feedback: ${answered.grade.feedback}`, panel);
+      element('p', `Eksempelsvar: ${answered.grade.modelAnswer}`, panel);
+      button(index === 4 ? 'Se samlet resultat →' : 'Næste eksamensspørgsmål →', panel, () => { exam.index++; persist(); render(); }, 'primary');
+      return;
+    }
+    const form = element('form', '', panel);
+    const answer = document.createElement('textarea'); answer.required = true; answer.rows = 7; answer.maxLength = 800; answer.placeholder = 'Write your answer in English…'; answer.value = exam.draft || ''; form.append(answer);
+    const submit = element('button', generating ? 'Vurderer svar …' : 'Få feedback →', form, 'primary'); submit.type = 'submit'; submit.disabled = generating;
+    form.onsubmit = async event => {
+      event.preventDefault(); if (generating || !answer.value.trim()) return;
+      const id = selectedId;
+      exam.draft = answer.value.trim(); persist(); generating = true; generationError = ''; submit.disabled = true;
+      try {
+        const grade = await gradeExam(selectedTitle, question.question, question.expectedAnswer, exam.draft);
+        if (activeCourse() !== course || selectedId !== id) return;
+        exam.answers[index] = { answer: exam.draft, grade }; exam.draft = ''; persist();
+      } catch (error) { generationError = error.message || 'Feedback kunne ikke laves. Prøv igen.'; }
+      finally { generating = false; render(); }
+    };
+  }
+  async function createExam() {
+    if (generating) return;
+    const id = selectedId, course = activeCourse(); generating = true; generationError = ''; render();
+    try {
+      const questions = await generateExam(id, selectedTitle);
+      if (activeCourse() !== course || selectedId !== id) return;
+      course.examCheckpoints ??= {}; course.examCheckpoints[id] = { questions, answers: [], index: 0, draft: '' }; persist();
+    } catch (error) { generationError = error.message || 'Eksamensspørgsmål kunne ikke laves. Prøv igen.'; }
+    finally { generating = false; if (selectedId === id) render(); }
+  }
   async function createAiLesson() {
     if (generating) return;
     const id = selectedId, course = activeCourse(), stage = lessonStage(course, id);
@@ -102,5 +173,5 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     } catch (error) { generationError = error.message || 'Forløbet kunne ikke laves. Prøv igen.'; }
     finally { generating = false; if (selectedId === id) render(); }
   }
-  return (id, title) => { selectedId = id; selectedTitle = title; generationError = ''; showPage('lesson'); render(); };
+  return (id, title) => { selectedId = id; selectedTitle = title; showExam = false; generationError = ''; showPage('lesson'); render(); };
 }

@@ -44,9 +44,22 @@ export function lessonProgress(course, id) {
   return course.lessons[key];
 }
 
+export function checkpointQuestions(course, id) {
+  const progress = lessonProgress(course, id);
+  return progress?.questions || lessonFor(id, course)?.questions || [];
+}
+
+export function resetCheckpoint(course, id, questions) {
+  const progress = lessonProgress(course, id);
+  if (!progress || !Array.isArray(questions) || questions.length !== 5) return false;
+  const previousQuestions = [...(progress.previousQuestions || []), ...checkpointQuestions(course, id).map(item => item.question)];
+  Object.assign(progress, { started: true, answers: [], index: 0, questions, previousQuestions });
+  return true;
+}
+
 export function advanceLessonStage(course, id) {
   const stage = lessonStage(course, id), progress = lessonProgress(course, id);
-  if (!stage || !progress || progress.index < 5 || stage.index >= stage.total - 1) return false;
+  if (!stage || !progress || progress.index < 5 || progress.answers.filter(answer => answer.correct).length !== 5 || stage.index >= stage.total - 1) return false;
   course.lessonStageIndex ??= {}; course.lessonStageIndex[id] = stage.index + 1;
   return true;
 }
@@ -54,7 +67,7 @@ export function advanceLessonStage(course, id) {
 export function answerLesson(course, id, choice) {
   const lesson = lessonFor(id, course), progress = lessonProgress(course, id);
   if (!progress?.started || progress.index >= 5 || progress.answers[progress.index]) return false;
-  const question = lesson.questions[progress.index];
+  const question = checkpointQuestions(course, id)[progress.index];
   if (!Number.isInteger(choice) || choice < 0 || choice >= question.choices.length) return false;
   progress.answers.push({ choice, correct: choice === question.correctIndex });
   return true;

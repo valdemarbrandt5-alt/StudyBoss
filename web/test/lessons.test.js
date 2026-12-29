@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONCEPT_QUESTIONS } from '../src/concepts.js';
-import { lessonFor, lessonProgress, answerLesson, lessonStage, advanceLessonStage } from '../src/lessons.js';
+import { lessonFor, lessonProgress, checkpointQuestions, resetCheckpoint, answerLesson, lessonStage, advanceLessonStage } from '../src/lessons.js';
 import { parseGeneratedLesson } from '../src/generated-lesson.js';
 
 test('every supported topic teaches exactly five valid questions', () => {
@@ -76,4 +76,20 @@ test('an existing completed reading remains completed before new parts', () => {
   assert.equal(advanceLessonStage(course, id), true);
   assert.equal(lessonStage(course, id).plannedIndex, 0);
   assert.equal(course.lessons[id].index, 5);
+});
+
+test('a wrong checkpoint requires five fresh questions before the next reading part', () => {
+  const id = 'concept-api-http';
+  const questions = Array.from({ length: 5 }, (_, i) => ({ question: `Original ${i}`, choices: ['A', 'B', 'C', 'D'], correctIndex: 0, explanation: 'A' }));
+  const course = { generatedLessonStages: { [id]: [{ version: 1, theory: [], example: {}, questions }] } };
+  const progress = lessonProgress(course, id); progress.started = true;
+  for (let i = 0; i < 5; i++) { assert.equal(answerLesson(course, id, i === 0 ? 1 : 0), true); progress.index++; }
+  assert.equal(advanceLessonStage(course, id), false);
+  const next = questions.map((item, i) => ({ ...item, question: `New ${i}` }));
+  assert.equal(resetCheckpoint(course, id, next), true);
+  assert.equal(checkpointQuestions(course, id)[0].question, 'New 0');
+  assert.equal(progress.index, 0);
+  assert.equal(progress.previousQuestions.length, 5);
+  for (let i = 0; i < 5; i++) { assert.equal(answerLesson(course, id, 0), true); progress.index++; }
+  assert.equal(advanceLessonStage(course, id), true);
 });

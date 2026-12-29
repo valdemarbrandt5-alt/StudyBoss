@@ -4,6 +4,7 @@ import { readingPlan } from './reading-plan.js';
 import { lessonFor, lessonStage } from './lessons.js';
 import { createLessonView } from './lesson-view.js';
 import { LESSON_SCHEMA, parseGeneratedLesson } from './generated-lesson.js';
+import { QUIZ_SCHEMA, EXAM_SCHEMA, EXAM_GRADE_SCHEMA, parseQuiz, parseExam, parseExamGrade } from './lesson-checkpoints.js';
 import { lessonCoverage } from './lesson-coverage.js';
 import { TRAINING_BATCH_SCHEMA, parsePreparedTraining, takePreparedQuestion } from './prepared-training.js';
 import { LEVELS, difficultyOf, levelKey, levelAttempts, nextLevelQuestion, gradeChoice, finishAIQuestion, workedStepsFor } from './difficulty.js';
@@ -98,7 +99,7 @@ function message(role, text = '', sources = []) {
 function scrollMessages() { $('messages').scrollTop = $('messages').scrollHeight; }
 function resetContext(options = {}) {
   if (activeCourse()) {
-    if (options.invalidateTraining) { activeCourse().trainingSessions = {}; activeCourse().preparedQuestions = {}; activeCourse().generatedLessons = {}; activeCourse().generatedLessonStages = {}; activeCourse().lessonStageIndex = {}; activeCourse().lessons = {}; }
+    if (options.invalidateTraining) { activeCourse().trainingSessions = {}; activeCourse().preparedQuestions = {}; activeCourse().generatedLessons = {}; activeCourse().generatedLessonStages = {}; activeCourse().lessonStageIndex = {}; activeCourse().lessons = {}; activeCourse().examCheckpoints = {}; }
     else delete activeCourse().trainingSessions[sessionKey()];
   }
   state.history = []; state.exercise = ''; state.exerciseSources = []; state.assessment = null; state.exerciseFailed = false; $('exercise').hidden = true; $('feedback').hidden = true; $('answer').value = '';
@@ -668,6 +669,43 @@ async function buildGeneratedLesson(course, id, title, allowBatch = false, plann
   }
   throw lastError;
 }
+async function buildCheckpointQuiz(id, title, lesson, previous) {
+  const documents = [{ name: 'Denne læsedel', text: lesson.theory.map(part => `${part.title}. ${part.text}`).join('\n') + `\n${lesson.example.question} ${lesson.example.answer}` }];
+  const previousList = previous.slice(-12).map(question => question.slice(0, 100)).join(' / ').slice(0, 1000);
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1600, schema: QUIZ_SCHEMA, maxTokens: 2000,
+      query: `Lav fem NYE spørgsmål om denne læsedel. Stil ikke disse spørgsmål igen: ${previousList}`,
+      task: 'Returner kun JSON med questions: præcis fem forskellige multiple choice-spørgsmål på dansk. Hvert spørgsmål skal teste en anden vinkel fra læsedelen og have fire forskellige svar, correctIndex 0-3 og en faglig forklaring. Omformulering alene er ikke nok; skift eksempel eller anvendelse. Brug kun den viste teori.' }, () => {});
+    if (!result || result.partial) lastError = new Error('Nye spørgsmål blev afbrudt. Prøv igen.');
+    else { try { return parseQuiz(result.text, previous); } catch (error) { lastError = error; } }
+    if (!state.engine || state.stop) break;
+  }
+  throw lastError;
+}
+async function buildExamCheckpoint(course, id, title) {
+  const skill = skillsForCourse(course).find(item => item.id === id);
+  const documents = topicDocuments(course.documents, skill);
+  if (!documents.length) throw new Error('Der mangler fagligt materiale til eksamensspørgsmålene.');
+  const areas = lessonCoverage(id).map((part, index) => `${index + 1}. ${part}`).join(' / ');
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1800, schema: EXAM_SCHEMA, maxTokens: 2600,
+      query: `Lav fem svære, forskellige mundtlige eksamensspørgsmål om ${title}. Dæk disse fem områder: ${areas}`,
+      task: 'Returner kun JSON med questions: præcis fem objekter med question og expectedAnswer. Ét åbent spørgsmål pr. område i rækkefølge. Spørg på engelsk, så den studerende kan øve eksamenssproget. Bed om forklaring, sammenligning, begrundelse eller anvendelse i et AI-system. expectedAnswer skrives på engelsk med de centrale faglige pointer i 2-4 korte sætninger. Brug kun forhold fra materialet.' }, () => {});
+    if (!result || result.partial) lastError = new Error('Eksamensspørgsmålene blev afbrudt. Prøv igen.');
+    else { try { return parseExam(result.text); } catch (error) { lastError = error; } }
+    if (!state.engine || state.stop) break;
+  }
+  throw lastError;
+}
+async function gradeExamCheckpoint(title, question, expectedAnswer, answer) {
+  const result = await generate({ topic: title, documents: [], schema: EXAM_GRADE_SCHEMA, maxTokens: 500,
+    query: `Question: ${question.slice(0, 350)}\nReference points: ${expectedAnswer.slice(0, 500)}\nStudent answer: ${answer.slice(0, 800)}`,
+    task: 'Assess the student answer in English against the reference points. Return only JSON: correct (boolean), feedback (one specific strength and any missing central point, max 60 words), modelAnswer (a clear 2-4 sentence answer). Accept technically correct wording that differs from the reference. Judge technical understanding, not accent or minor grammar. This is practice feedback, not an official grade.' }, () => {});
+  if (!result || result.partial) throw new Error('Feedbacken blev afbrudt. Prøv igen.');
+  return parseExamGrade(result.text);
+}
 const openLesson = createLessonView({ activeCourse, persist, showPage, renderText: renderMathText,
   practiceOral: title => {
     showPage('chat');
@@ -676,7 +714,10 @@ const openLesson = createLessonView({ activeCourse, persist, showPage, renderTex
     $('question').focus();
     $('chat-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
   },
-  generateLesson: (id, title, plannedIndex) => buildGeneratedLesson(activeCourse(), id, title, false, plannedIndex)
+  generateLesson: (id, title, plannedIndex) => buildGeneratedLesson(activeCourse(), id, title, false, plannedIndex),
+  generateQuiz: buildCheckpointQuiz,
+  generateExam: (id, title) => buildExamCheckpoint(activeCourse(), id, title),
+  gradeExam: gradeExamCheckpoint
 });
 const lessonButton = document.createElement('button'); lessonButton.id = 'prepare-lessons'; lessonButton.type = 'button'; lessonButton.className = 'secondary'; lessonButton.textContent = 'Lav Læs og forstå til alle emner';
 const trainingButton = document.createElement('button'); trainingButton.id = 'prepare-training'; trainingButton.type = 'button'; trainingButton.className = 'secondary'; trainingButton.textContent = 'Generér træning til alle emner';
@@ -714,7 +755,7 @@ async function prepareAll(kind) {
       ? lessonCoverage(skill.id).map((_, plannedIndex) => ({ skill, plannedIndex })).filter(job => !course.generatedLessonStages?.[skill.id]?.[job.plannedIndex])
       : course.generatedLessons?.[skill.id] ? [] : [{ skill, plannedIndex: null }])
     : skills.filter(skill => !CONCEPT_QUESTIONS[skill.id] && difficultyOf(course.levels?.[skill.id]) !== 'drawing' && (course.preparedQuestions?.[levelKey(skill.id,difficultyOf(course.levels?.[skill.id]))]?.length || 0) < 3).map(skill => ({ skill }));
-  if (!pending.length) { status.textContent = 'Alle emner er allerede forberedt på de valgte niveauer.'; return; }
+  if (!pending.length) { status.textContent = kind === 'lessons' ? 'Alle fundne læsedele er allerede forberedt og gemt.' : 'Alle emner er allerede forberedt på de valgte niveauer.'; return; }
   state.preparingAll = true; controls();
   let done = 0; const failed = [];
   for (const { skill, plannedIndex } of pending) {
@@ -737,7 +778,7 @@ async function prepareAll(kind) {
     }
   }
   state.preparingAll = false; controls();
-  status.textContent = `${done} ${kind === 'lessons' ? 'læsedel(e)' : 'emne(r)'} forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}. Du kan køre knappen igen for de manglende.`;
+  status.textContent = `${done} ${kind === 'lessons' ? 'læsedel(e)' : 'emne(r)'} forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}.${done === pending.length ? ' Alle planlagte dele i denne kørsel er gemt.' : ' Du kan køre knappen igen for de manglende.'}`;
   if (kind === 'training') renderTraining();
 }
 document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => showPage(button.dataset.page)));
