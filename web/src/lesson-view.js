@@ -64,6 +64,7 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
       element('p', correct === 5 ? 'Du klarede denne læsedel og kan fortsætte.' : 'Læs forklaringerne. Derefter får du fem nye spørgsmål om samme læsedel, så du skal forstå stoffet frem for at huske facit.', quiz);
       for (const [index, question] of questions.entries()) {
         element('h3', `${progress.answers[index]?.correct ? '✓' : '↻'} ${question.question}`, quiz);
+        element('p', `Rigtigt svar: ${question.choices[question.correctIndex]}`, quiz);
         element('p', question.explanation, quiz);
       }
       if (correct < 5) button(generating ? 'Laver nye spørgsmål …' : 'Prøv fem nye spørgsmål →', quiz, () => createNewQuiz(lesson, progress), 'primary').disabled = generating;
@@ -79,15 +80,21 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     element('legend', 'Vælg ét svar', group);
     question.choices.forEach((choice, number) => {
       const label = element('label', '', group, 'choice-option');
+      if (answer && number === question.correctIndex) label.classList.add('correct-answer');
+      if (answer && number === answer.choice && !answer.correct) label.classList.add('incorrect-answer');
       const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'lesson-choice'; radio.value = String(number); radio.required = true;
       radio.disabled = !!answer; radio.checked = answer?.choice === number; label.append(radio); element('span', choice, label);
+      if (answer && number === question.correctIndex) element('strong', '✓ Rigtigt svar', label, 'answer-indicator');
+      else if (answer && number === answer.choice) element('strong', 'Dit svar', label, 'answer-indicator');
     });
     if (!answer) {
       const submit = element('button', 'Se svar →', form, 'primary'); submit.type = 'submit';
       form.onsubmit = event => { event.preventDefault(); const choice = Number(new FormData(form).get('lesson-choice')); if (answerLesson(course, selectedId, choice)) { persist(); render(); } };
     } else {
       const feedback = element('div', '', quiz, 'worked-solution'); feedback.setAttribute('role', 'status');
-      element('h3', answer.correct ? '✓ Rigtigt' : 'Ikke helt · her er forklaringen', feedback); element('p', question.explanation, feedback);
+      element('h3', answer.correct ? '✓ Rigtigt' : 'Ikke helt · her er forklaringen', feedback);
+      element('p', `Rigtigt svar: ${question.choices[question.correctIndex]}`, feedback);
+      element('p', question.explanation, feedback);
       button(index === 4 ? 'Se dit resultat →' : 'Næste spørgsmål →', quiz, () => { progress.index++; persist(); render(); }, 'primary');
     }
     heading.focus({ preventScroll: true });

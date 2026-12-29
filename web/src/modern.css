@@ -273,6 +273,9 @@ progress { accent-color: var(--accent); }
 .lesson-quiz fieldset { border: 0; padding: 0; margin: 24px 0; min-width: 0; }
 .lesson-quiz legend { margin-bottom: 16px; font-weight: 700; }
 .lesson-quiz .choice-option { margin-bottom: 12px; }
+.lesson-quiz .choice-option.correct-answer { border-color: #34c99a; background: rgba(52, 201, 154, .14); }
+.lesson-quiz .choice-option.incorrect-answer { border-color: #ee8b8b; background: rgba(238, 139, 139, .12); }
+.lesson-quiz .answer-indicator { margin-left: auto; white-space: nowrap; font-size: 12px; }
 .lesson-quiz .worked-solution { margin: 24px 0; }
 .lesson-contents { display: grid; gap: 10px; margin: 20px 0 28px; padding: 18px; border: 1px solid currentColor; border-radius: 12px; }
 .lesson-contents a { line-height: 1.5; text-underline-offset: 4px; }
