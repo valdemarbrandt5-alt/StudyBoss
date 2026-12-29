@@ -651,13 +651,22 @@ async function buildGeneratedLesson(course, id, title, allowBatch = false, plann
   if (!documents.length) throw new Error('Der blev ikke fundet faglige afsnit til dette emne i dine filer.');
   const coverage = lessonCoverage(id);
   const focus = coverage?.[plannedIndex ?? lessonStage(course,id)?.plannedIndex ?? 0];
-  const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 2200, schema: LESSON_SCHEMA, maxTokens: 1800, allowBatch,
-    query: `Lav én læsedel om ${title}: ${focus || title}. Brug de relevante faglige afsnit i materialet.`,
-    task: coverage
-      ? 'Skriv på dansk med engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit om præcis den valgte læsedel: hvad begreberne betyder, hvordan de hænger sammen, og hvorfor de er vigtige i et AI-system. Giv ét konkret eksempel. Lav præcis fem multiple choice-spørgsmål om det, der lige er forklaret; fire forskellige svar, correctIndex 0-3 og en kort forklaring. Quizzen er et checkpoint for denne læsedel, ikke for hele emnet. Undgå kommandosyntaks og kursuspraktik. Brug kun forhold understøttet af materialet; kopiér ikke teksten.'
-      : 'Skriv på dansk med centrale engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit, ét konkret eksempel og præcis fem multiple choice-spørgsmål med fire forskellige svar, correctIndex 0-3 og en faglig forklaring. Dæk forskellige begreber, sammenhænge og anvendelse. Brug kun forhold understøttet af materialet; kopiér ikke teksten.' }, () => {});
-  if (!result || result.partial) throw new Error('Læseforløbet blev afbrudt. Prøv igen.');
-  return parseGeneratedLesson(result.text);
+  const task = coverage
+    ? 'Skriv på dansk med engelske fagtermer i parentes. Returner kun JSON. Lav præcis tre korte teoriafsnit om denne læsedel; hvert afsnit skal have en titel og 2-3 sætninger om begreber, sammenhænge og betydning. Giv ét konkret eksempel med spørgsmål og forklaret svar. Lav præcis fem multiple choice-spørgsmål fra teorien; hvert spørgsmål har fire forskellige svar, correctIndex 0-3 og en forklaring på mindst én sætning. Undgå kommandosyntaks og kursuspraktik. Brug kun forhold understøttet af materialet; kopiér ikke teksten.'
+    : 'Skriv på dansk med centrale engelske fagtermer i parentes. Returner kun JSON. Lav præcis tre korte teoriafsnit med 2-3 sætninger hver, ét konkret eksempel med forklaret svar og præcis fem multiple choice-spørgsmål med fire forskellige svar, correctIndex 0-3 og en faglig forklaring. Dæk begreber, sammenhænge og anvendelse. Brug kun forhold understøttet af materialet; kopiér ikke teksten.';
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1600, schema: LESSON_SCHEMA, maxTokens: attempt ? 3200 : 2600, allowBatch,
+      query: `Lav én læsedel om ${title}: ${focus || title}. Brug de relevante faglige afsnit i materialet.${attempt ? ' Hold alle tekster korte, men udfyld samtlige felter i JSON.' : ''}`,
+      task }, () => {});
+    if (!result || result.partial) lastError = new Error('Læseforløbet blev afbrudt. Prøv igen.');
+    else {
+      try { return parseGeneratedLesson(result.text); }
+      catch (error) { lastError = error; }
+    }
+    if (!state.engine || state.stop) break;
+  }
+  throw lastError;
 }
 const openLesson = createLessonView({ activeCourse, persist, showPage, renderText: renderMathText,
   practiceOral: title => {

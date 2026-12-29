@@ -1,9 +1,9 @@
 export const LESSON_SCHEMA = {
   type: 'object',
   properties: {
-    theory: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'], additionalProperties: false } },
+    theory: { type: 'array', minItems: 3, maxItems: 4, items: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'], additionalProperties: false } },
     example: { type: 'object', properties: { question: { type: 'string' }, answer: { type: 'string' } }, required: ['question', 'answer'], additionalProperties: false },
-    questions: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, choices: { type: 'array', items: { type: 'string' } }, correctIndex: { type: 'integer' }, explanation: { type: 'string' } }, required: ['question', 'choices', 'correctIndex', 'explanation'], additionalProperties: false } }
+    questions: { type: 'array', minItems: 5, maxItems: 5, items: { type: 'object', properties: { question: { type: 'string' }, choices: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string' } }, correctIndex: { type: 'integer', minimum: 0, maximum: 3 }, explanation: { type: 'string' } }, required: ['question', 'choices', 'correctIndex', 'explanation'], additionalProperties: false } }
   },
   required: ['theory', 'example', 'questions'], additionalProperties: false
 };
