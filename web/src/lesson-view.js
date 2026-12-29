@@ -1,9 +1,11 @@
 import { lessonFor, lessonProgress, answerLesson } from './lessons.js';
 
-export function createLessonView({ activeCourse, persist, showPage, renderText }) {
+export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, practiceOral }) {
   const page = document.createElement('section'); page.id = 'page-lesson'; page.className = 'page'; page.hidden = true;
   const panel = document.getElementById('course-panel'); panel.insertBefore(page, panel.querySelector('footer'));
   let selectedId, selectedTitle;
+  let generating = false;
+  let generationError = '';
   const element = (tag, text, parent, className = '') => {
     const node = document.createElement(tag); node.className = className;
     if (text) renderText(node, text); parent.append(node); return node;
@@ -12,12 +14,19 @@ export function createLessonView({ activeCourse, persist, showPage, renderText }
     const node = element('button', text, parent, className); node.type = 'button'; node.onclick = action; return node;
   };
   function render() {
-    const course = activeCourse(), lesson = lessonFor(selectedId); if (!course || !lesson) return;
-    const progress = lessonProgress(course, selectedId); page.replaceChildren();
+    const course = activeCourse(), lesson = lessonFor(selectedId, course); if (!course) return;
+    const progress = lesson ? lessonProgress(course, selectedId) : null; page.replaceChildren();
     window.scrollTo({ top: 0, behavior: 'instant' });
     button('← Tilbage til læseplanen', page, () => showPage('chat'));
     element('p', 'LÆS · FORSTÅ · PRØV SELV', page, 'eyebrow');
     const heading = element('h1', selectedTitle, page); heading.tabIndex = -1;
+    if (lesson) button('Lav nyt forløb med lokal AI ud fra mine filer', page, () => createAiLesson(), 'secondary').disabled = generating;
+    if (generationError) element('p', generationError, page, 'hint');
+    if (!lesson) {
+      element('p', generating ? 'AI’en laver dit læseforløb …' : 'Lav et forløb med teori, eksempel og fem spørgsmål ud fra materialet til dette emne.', page, 'hint');
+      button(generating ? 'Arbejder …' : 'Lav forløb med lokal AI →', page, () => createAiLesson(), 'primary').disabled = generating;
+      return;
+    }
     const wordCount = lesson.theory.reduce((count, section) => count + section.text.split(/\s+/).length, 0);
     element('p', `Teori, gennemregnede eksempler og fem spørgsmål · ca. ${Math.max(2, Math.ceil(wordCount / 160))} min. læsning. Forløbet gemmes i dette fag.`, page, 'hint');
     const theory = document.createElement(progress.started ? 'details' : 'section'); theory.className = 'card'; page.append(theory);
@@ -45,6 +54,7 @@ export function createLessonView({ activeCourse, persist, showPage, renderText }
         element('p', question.explanation, quiz);
       }
       button('Læs og prøv igen', quiz, () => { course.lessons[selectedId] = { version: lesson.version, started: false, answers: [], index: 0, previous: progress.answers }; persist(); render(); });
+      button('Øv mundtligt på engelsk →', quiz, () => practiceOral(selectedTitle));
       return;
     }
     const index = progress.index, question = lesson.questions[index], answer = progress.answers[index];
@@ -67,5 +77,16 @@ export function createLessonView({ activeCourse, persist, showPage, renderText }
     }
     heading.focus({ preventScroll: true });
   }
-  return (id, title) => { selectedId = id; selectedTitle = title; showPage('lesson'); render(); };
+  async function createAiLesson() {
+    if (generating) return;
+    const id = selectedId, course = activeCourse(); generating = true; generationError = ''; render();
+    try {
+      const lesson = await generateLesson(id, selectedTitle);
+      if (activeCourse() !== course) return;
+      course.generatedLessons ??= {}; course.generatedLessons[id] = lesson;
+      course.lessons ??= {}; delete course.lessons[id]; persist();
+    } catch (error) { generationError = error.message || 'Forløbet kunne ikke laves. Prøv igen.'; }
+    finally { generating = false; if (selectedId === id) render(); }
+  }
+  return (id, title) => { selectedId = id; selectedTitle = title; generationError = ''; showPage('lesson'); render(); };
 }

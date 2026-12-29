@@ -68,3 +68,12 @@ test('AI Systems slides produce the six exam areas from their own modules', () =
   assert.deepEqual(plan.find(topic => topic.id === 'concept-hardware').materials.map(material => material.name), ['B.1.pdf']);
   assert.ok(!plan.some(topic => topic.id === 'concept-networks'));
 });
+test('numbered lecture files stay in the correct exam area when PDF title extraction loses module markers', () => {
+  const documents = Array.from({ length: 10 }, (_, index) => ({
+    name: `main (${index + 1}).pdf`,
+    text: 'AI Systems & Infrastructure\nThe API server uses Docker containers for cloud and edge deployment. A GPU runs inference.'
+  }));
+  const skills = skillsForCourse({ name: 'AI Systemer', documents });
+  assert.deepEqual(skills.map(skill => skill.sources.length), [2, 2, 1, 2, 1, 1]);
+  assert.ok(skills.every(skill => !skill.sources.includes('main (1).pdf')));
+});

@@ -3,6 +3,7 @@ import { webReadingFor } from './reading.js';
 import { readingPlan } from './reading-plan.js';
 import { lessonFor } from './lessons.js';
 import { createLessonView } from './lesson-view.js';
+import { LESSON_SCHEMA, parseGeneratedLesson } from './generated-lesson.js';
 import { LEVELS, difficultyOf, levelKey, levelAttempts, nextLevelQuestion, gradeChoice, finishAIQuestion, workedStepsFor } from './difficulty.js';
 import { modelSketch, paintDrawing, attachDrawing, drawingQuestion } from './drawing.js';
 import { readModelPreferences, saveModelPreferences, canAutoStart } from './model-preferences.js';
@@ -272,8 +273,8 @@ function renderReadingOverview() {
     const ask = document.createElement('button'); ask.className = 'secondary reading-ask'; ask.textContent = 'Spørg om emnet';
     ask.onclick = () => { $('question').value = `Forklar ${topic.title} enkelt med et konkret eksempel.`; $('question').focus(); $('chat-form').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
     const train = document.createElement('button'); train.className = 'primary reading-train'; train.textContent = 'Træn emnet ↗'; train.onclick = () => selectSkill(topic.id);
-    if (lessonFor(topic.id)) {
-      const lesson = document.createElement('button'); lesson.className = 'primary'; lesson.textContent = 'Læs teori + 5 spørgsmål →';
+    if (topic.sources.length) {
+      const lesson = document.createElement('button'); lesson.className = 'primary'; lesson.textContent = 'Læs og forstå →';
       lesson.onclick = () => openLesson(topic.id, topic.title); actions.append(lesson);
     }
     actions.append(ask, train); body.append(actions); card.append(body); list.append(card);
@@ -576,7 +577,7 @@ async function generate(options, onText) {
   try {
     const failed = new Promise((_, reject) => { state.failGeneration = reject; timer = setTimeout(() => reject(new Error('Svaret tog mere end tre minutter. Prøv en mindre model og et kortere spørgsmål.')), 180000); });
     const run = async () => {
-      const stream = await state.engine.chat.completions.create({ messages, stream: true, max_tokens: options.schema ? 1024 : 640, temperature: options.schema ? 0.1 : 0.4, extra_body: { enable_thinking: false }, ...(options.schema ? { response_format: { type: 'json_object', schema: JSON.stringify(options.schema) } } : {}) });
+      const stream = await state.engine.chat.completions.create({ messages, stream: true, max_tokens: options.maxTokens || (options.schema ? 1024 : 640), temperature: options.schema ? 0.1 : 0.4, extra_body: { enable_thinking: false }, ...(options.schema ? { response_format: { type: 'json_object', schema: JSON.stringify(options.schema) } } : {}) });
       let lengthLimited = false;
       for await (const chunk of stream) {
         if (state.stop) { state.engine?.interruptGenerate(); break; }
@@ -634,7 +635,25 @@ function showPage(name) {
   if (name === 'workout') $('workout-title').focus({ preventScroll: true });
   if (name === 'chat') { renderReadingOverview(); controls(); }
 }
-const openLesson = createLessonView({ activeCourse, persist, showPage, renderText: renderMathText });
+const openLesson = createLessonView({ activeCourse, persist, showPage, renderText: renderMathText,
+  practiceOral: title => {
+    showPage('chat');
+    const project = /AI Systemer|AI Systems|Infrastructure/iu.test(activeCourse()?.name || '') ? ' Apply one question to my image classification API project.' : '';
+    $('question').value = `Act as my oral examiner. Ask me one question at a time in English about ${title}. Wait for my answer, then give brief feedback on my technical understanding and English clarity. Ask a follow-up that makes me explain why, compare alternatives, or apply the concept.${project} Start with one question only.`;
+    $('question').focus();
+    $('chat-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  },
+  generateLesson: async (id, title) => {
+    const course = activeCourse(), skill = skillsForCourse(course).find(item => item.id === id);
+    const documents = topicDocuments(course.documents, skill);
+    if (!documents.length) throw new Error('Der blev ikke fundet faglige afsnit til dette emne i dine filer.');
+    const result = await generate({ topic: title, documents, requireMaterial: true, schema: LESSON_SCHEMA, maxTokens: 2200,
+      query: `Lav et læseforløb om ${title} ud fra dette faglige materiale.`,
+      task: 'Skriv på dansk med de centrale engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit (70-110 ord hver): forklar først hvad det er, dernæst hvordan det virker, og til sidst hvorfor man ville vælge det i et virkeligt system. Medtag mindst én vigtig sammenligning eller afvejning. Giv ét konkret eksempel med svar og præcis fem multiple choice-spørgsmål med fire forskellige svar, correctIndex fra 0 til 3 og en faglig forklaring. Spørg både til begreber, sammenhænge og anvendelse. Brug kun forhold der understøttes af materialet. Undgå kursuspraktik. Skriv selvstændigt; kopiér ikke kildetekst.' }, () => {});
+    if (!result || result.partial) throw new Error('Læseforløbet blev afbrudt. Prøv igen.');
+    return parseGeneratedLesson(result.text);
+  }
+});
 document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => showPage(button.dataset.page)));
 $('back-to-training').addEventListener('click', () => { persist(); showPage('practice'); });
 $('clear-chat').addEventListener('click', resetContext);

@@ -4,7 +4,8 @@ import { LESSON_THEORY } from './lesson-theory.js';
 
 // Lessons deliberately share the established beginner references, so every quiz
 // answer is taught here. They do not depend on an AI download or PDF fragments.
-export function lessonFor(id) {
+export function lessonFor(id, course) {
+  if (course?.generatedLessons?.[id]) return course.generatedLessons[id];
   const bank = CONCEPT_QUESTIONS[id]; if (!bank) return null;
   const selected = bank.slice(0, 5);
   const theory = LESSON_THEORY[id];
@@ -19,7 +20,7 @@ export function lessonFor(id) {
 }
 
 export function lessonProgress(course, id) {
-  const lesson = lessonFor(id); if (!lesson) return null;
+  const lesson = lessonFor(id, course); if (!lesson) return null;
   course.lessons ??= {};
   const saved = course.lessons[id];
   if (!saved || saved.version !== lesson.version || !Array.isArray(saved.answers)) {
@@ -29,7 +30,7 @@ export function lessonProgress(course, id) {
 }
 
 export function answerLesson(course, id, choice) {
-  const lesson = lessonFor(id), progress = lessonProgress(course, id);
+  const lesson = lessonFor(id, course), progress = lessonProgress(course, id);
   if (!progress?.started || progress.index >= 5 || progress.answers[progress.index]) return false;
   const question = lesson.questions[progress.index];
   if (!Number.isInteger(choice) || choice < 0 || choice >= question.choices.length) return false;

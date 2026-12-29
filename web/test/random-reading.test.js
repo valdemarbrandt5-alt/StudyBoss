@@ -30,3 +30,10 @@ test('all twelve fixed topics have curated HTTPS reading resources, without stud
   }
   assert.deepEqual(webReadingFor('custom-topic'),[]);
 });
+test('all six AI Systems exam areas have curated English HTTPS reading', () => {
+  for (const id of ['api-http', 'api-servers', 'hardware', 'containers', 'cloud', 'edge']) {
+    const links = webReadingFor(`concept-${id}`);
+    assert.ok(links.length >= 2, id);
+    assert.ok(links.every(link => new URL(link.url).protocol === 'https:' && link.language === 'Engelsk'));
+  }
+});

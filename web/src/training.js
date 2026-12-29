@@ -33,6 +33,13 @@ const moduleTopics = {
 function matchesAiSystemsDocument(doc, id, pattern) {
   const module = String(doc.text || '').slice(0, 500).match(/Module\s+([AB]\.\d)\s*:/iu)?.[1];
   if (module) return moduleTopics[module] === id;
+  // PDF extraction can lose title layout. The uploaded lecture filenames still
+  // preserve the course's module order (main (1) is the introduction).
+  const lectureNumber = String(doc.name || '').match(/^main\s*\((\d+)\)\.pdf$/iu)?.[1];
+  if (lectureNumber) {
+    const orderedModules = [null, null, 'A.1', 'A.2', 'A.3', 'A.4', 'B.1', 'B.2', 'B.3', 'B.4', 'B.5'];
+    return moduleTopics[orderedModules[Number(lectureNumber)]] === id;
+  }
   if (/AI Systems\s*&\s*Infrastructure\s*\nIntroduction/iu.test(String(doc.text || '').slice(0, 150))) return false;
   return pattern.test(doc.text || '');
 }

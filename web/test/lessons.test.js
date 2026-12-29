@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONCEPT_QUESTIONS } from '../src/concepts.js';
 import { lessonFor, lessonProgress, answerLesson } from '../src/lessons.js';
+import { parseGeneratedLesson } from '../src/generated-lesson.js';
 
 test('every supported topic teaches exactly five valid questions', () => {
   for (const id of Object.keys(CONCEPT_QUESTIONS)) {
@@ -36,4 +37,18 @@ test('quiz records each answer only once and ends after five; course progress su
   assert.equal(course.lessons[id].answers.filter(answer => answer.correct).length, 4);
   assert.equal(lessonProgress({}, id).answers.length, 0);
   assert.equal(lessonProgress(course, 'concept-cnn').answers.length, 0);
+});
+test('a material-generated lesson can be saved and used in both AI Systems and Deep Learning', () => {
+  const raw = { theory: Array.from({ length: 3 }, (_, i) => ({ title: `Afsnit ${i + 1}`, text: 'Klienten sender en HTTP request til API-serveren, som behandler input og returnerer et svar til klienten.' })),
+    example: { question: 'Hvad sender klienten?', answer: 'Klienten sender en HTTP request med input til serveren.' },
+    questions: Array.from({ length: 5 }, (_, i) => ({ question: `Hvad sker der i trin ${i + 1}?`, choices: ['Klienten sender input', 'Serveren forsvinder', 'Der sendes ingen data', 'Netværket slukkes'], correctIndex: 0, explanation: 'Klienten sender input til API-serveren for at få et svar.' })) };
+  const lesson = parseGeneratedLesson(JSON.stringify(raw));
+  for (const id of ['concept-api-http', 'concept-networks']) {
+    const course = { generatedLessons: { [id]: lesson } };
+    assert.equal(lessonFor(id, course), lesson);
+    assert.equal(lessonProgress(course, id).answers.length, 0);
+    course.lessons[id].started = true;
+    assert.equal(answerLesson(course, id, 0), true);
+  }
+  assert.throws(() => parseGeneratedLesson(JSON.stringify({ ...raw, questions: raw.questions.slice(0, 4) })));
 });
