@@ -45,6 +45,8 @@ Browseren vælger GPU. Et positivt WebGPU-tjek er ikke en garanti for nok hukomm
 
 ## Verifikation
 
+Under **Forstå stoffet** kan **Lav Læs og forstå til alle emner** generere og gemme fem læsedele med hver sit checkpoint for hvert AI Systemer-emne. Du læser én del, svarer på fem spørgsmål og fortsætter derefter til næste del af samme emne. En tidligere gennemført læsedel bevares som første del. Under **Øv dig** kan **Generér træning til alle emner** forberede tre opgaver pr. emne på det niveau, der er valgt for emnet. De faste opgavebanker er allerede klar og springes over. Knapperne viser fremgang undervejs; færdige dele gemmes, og et nyt klik forsøger de manglende. Genereringen bruger den lokale AI sekventielt, så fanen skal forblive åben. Forberedte opgaver tæller ikke som besvarelser eller medaljefremgang.
+
 ```text
 npm test
 npm run build

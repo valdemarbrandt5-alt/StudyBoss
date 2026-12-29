@@ -1,9 +1,10 @@
 import { QUESTION_SCHEMA, rememberQuestion, unusedSeed, questionReference, parseNewQuestion, saveMistake, migrateLearning, continuingVariant } from './learning.js';
 import { webReadingFor } from './reading.js';
 import { readingPlan } from './reading-plan.js';
-import { lessonFor } from './lessons.js';
+import { lessonFor, lessonStage } from './lessons.js';
 import { createLessonView } from './lesson-view.js';
 import { LESSON_SCHEMA, parseGeneratedLesson } from './generated-lesson.js';
+import { lessonCoverage } from './lesson-coverage.js';
 import { TRAINING_BATCH_SCHEMA, parsePreparedTraining, takePreparedQuestion } from './prepared-training.js';
 import { LEVELS, difficultyOf, levelKey, levelAttempts, nextLevelQuestion, gradeChoice, finishAIQuestion, workedStepsFor } from './difficulty.js';
 import { modelSketch, paintDrawing, attachDrawing, drawingQuestion } from './drawing.js';
@@ -72,7 +73,7 @@ const controls = () => {
   $('new-exercise').textContent = state.reviewKey ? 'Næste gemte fejl ↗' : state.exercise ? 'Næste opgave ↗' : 'Prøv igen ↗';
   $('use-own-exercise').disabled = state.busy || state.loading || state.importing || state.initializing;
   for (const id of ['skill-filter', 'skill-name', 'add-skill']) $(id).disabled = state.busy || state.loading || state.importing || state.initializing;
-  for (const id of ['model', 'subject', 'topic', 'files', 'clear-chat', 'add-course', 'course-name', 'open-course-dialog']) $(id).disabled = state.busy || state.loading || state.importing || state.initializing;
+  for (const id of ['model', 'subject', 'topic', 'files', 'clear-chat', 'add-course', 'course-name', 'open-course-dialog']) $(id).disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing;
   $('model').disabled ||= !!state.engine;
   for (const button of document.querySelectorAll('#file-list button, [data-prompt], .course-open, .course-tab, .train-skill, .reading-train, .reading-ask, .level-button')) button.disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing || button.dataset.noMaterial === 'true';
   $('load-model').disabled = !state.supported || !$('download-consent').checked || state.loading || state.busy || state.importing || !!state.engine;
@@ -97,7 +98,7 @@ function message(role, text = '', sources = []) {
 function scrollMessages() { $('messages').scrollTop = $('messages').scrollHeight; }
 function resetContext(options = {}) {
   if (activeCourse()) {
-    if (options.invalidateTraining) { activeCourse().trainingSessions = {}; activeCourse().preparedQuestions = {}; activeCourse().generatedLessons = {}; }
+    if (options.invalidateTraining) { activeCourse().trainingSessions = {}; activeCourse().preparedQuestions = {}; activeCourse().generatedLessons = {}; activeCourse().generatedLessonStages = {}; activeCourse().lessonStageIndex = {}; activeCourse().lessons = {}; }
     else delete activeCourse().trainingSessions[sessionKey()];
   }
   state.history = []; state.exercise = ''; state.exerciseSources = []; state.assessment = null; state.exerciseFailed = false; $('exercise').hidden = true; $('feedback').hidden = true; $('answer').value = '';
@@ -315,7 +316,9 @@ function renderTraining() {
     const card = document.createElement('article'); card.className = `card skill-card${skill.id === state.activeSkillId ? ' selected' : ''}`;
     const status = document.createElement('span'); status.className = `mastery-badge ${mastery.status}`; status.textContent = mastery.status === 'mastered' ? 'Trænet' : mastery.label;
     const title = document.createElement('h3'); title.textContent = skill.title;
-    const source = document.createElement('p'); source.className = 'hint'; source.textContent = `${skill.origin === 'manual' ? 'Din egen opgavetype' : skill.origin === 'keywords' ? 'Fundet med søgeord' : skill.origin === 'history' ? 'Fra din historik' : 'Generel materialetræning'} · ${skill.sources.length} ${skill.sources.length === 1 ? 'materialefil' : 'materialefiler'}`;
+    const source = document.createElement('p'); source.className = 'hint';
+    const ready = course.preparedQuestions?.[levelKey(skill.id,difficulty)]?.length || 0;
+    source.textContent = `${skill.origin === 'manual' ? 'Din egen opgavetype' : skill.origin === 'keywords' ? 'Fundet med søgeord' : skill.origin === 'history' ? 'Fra din historik' : 'Generel materialetræning'} · ${skill.sources.length} ${skill.sources.length === 1 ? 'materialefil' : 'materialefiler'}${ready ? ` · ${ready} opgaver klar` : ''}`;
     const info = document.createElement('div'); info.className = 'skill-info'; info.append(title, source, status);
     const levels=document.createElement('div'); levels.className='level-options'; levels.setAttribute('role','group'); levels.setAttribute('aria-label','Niveau i '+skill.title);
     for (const [level, config] of Object.entries(LEVELS)) {
@@ -378,7 +381,7 @@ function storeAssessment(assessment, reference, run) {
   renderAssessment(assessment); persist(); controls();
 }
 function selectSkill(id, medal = null, randomMode = false, requestedDifficulty = null) {
-  if (state.busy || state.loading || state.importing || state.initializing) return;
+  if (state.preparingAll || state.busy || state.loading || state.importing || state.initializing) return;
   const course = activeCourse(); if (!course) return;
   if (id !== '__free__' && !skillsForCourse(course).some(skill => skill.id === id)) return;
   persist();
@@ -391,7 +394,7 @@ function selectSkill(id, medal = null, randomMode = false, requestedDifficulty =
     course.medalRuns[key] = newMedalRun(medal); delete course.trainingSessions[key];
   }
   const randomSession = course.trainingSessions[levelKey('__random__',state.difficulty)];
-  const canResumeRandom = randomSession && skillsForCourse(course).some(skill => skill.id === randomSession.skillId && CONCEPT_QUESTIONS[skill.id] && skill.sources.length);
+  const canResumeRandom = randomSession && skillsForCourse(course).some(skill => skill.id === randomSession.skillId && skill.sources.length);
   const session = randomMode ? (canResumeRandom ? randomSession : null) : course.trainingSessions[key];
   state.drawing=session?.drawing || [];
   state.activeSkillId = randomMode && session ? session.skillId : id === '__free__' ? '' : id;
@@ -459,6 +462,8 @@ function discardIrrelevantExercise() {
 function restoreCourse() {
   if (document.getElementById('page-lesson')?.hidden === false) showPage('chat');
   const course = activeCourse(); if (!course) return;
+  if ($('prepare-lessons-status')) $('prepare-lessons-status').textContent = '';
+  if ($('prepare-training-status')) $('prepare-training-status').textContent = '';
   invalidateCatalogueAttempts(course); migrateLearning(course);
   $('subject').value = course.name; $('topic').value = course.topic; $('notes').value = course.notes; $('answer').value = course.answer;
   state.documents = course.documents; state.history = course.history; state.exercise = course.exercise; state.exerciseSources = course.exerciseSources; state.assessment = course.assessment;
@@ -471,7 +476,7 @@ function restoreCourse() {
   renderAssessment(state.assessment); renderFiles(); renderCourses();
 }
 function switchCourse(id) {
-  if (state.busy || state.loading || state.importing || !state.workspace.courses.some(course => course.id === id)) return;
+  if (state.preparingAll || state.busy || state.loading || state.importing || !state.workspace.courses.some(course => course.id === id)) return;
   const focusTab = document.activeElement?.getAttribute('role') === 'tab';
   persist(); state.workspace.activeId = id; restoreCourse(); persist(); notice(`Valgt fag: ${activeCourse().name}`);
   if (focusTab) document.getElementById(`course-tab-${id}`)?.focus();
@@ -640,13 +645,17 @@ function showPage(name) {
   if (name === 'workout') $('workout-title').focus({ preventScroll: true });
   if (name === 'chat') { renderReadingOverview(); controls(); }
 }
-async function buildGeneratedLesson(course, id, title, allowBatch = false) {
+async function buildGeneratedLesson(course, id, title, allowBatch = false, plannedIndex = null) {
   const skill = skillsForCourse(course).find(item => item.id === id);
   const documents = topicDocuments(course.documents, skill);
   if (!documents.length) throw new Error('Der blev ikke fundet faglige afsnit til dette emne i dine filer.');
+  const coverage = lessonCoverage(id);
+  const focus = coverage?.[plannedIndex ?? lessonStage(course,id)?.plannedIndex ?? 0];
   const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 2200, schema: LESSON_SCHEMA, maxTokens: 1800, allowBatch,
-    query: `Lav et læseforløb om ${title} ud fra dette faglige materiale.`,
-    task: 'Skriv på dansk med de centrale engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit (70-110 ord hver): forklar først hvad det er, dernæst hvordan det virker, og til sidst hvorfor man ville vælge det i et virkeligt system. Medtag mindst én vigtig sammenligning eller afvejning. Giv ét konkret eksempel med svar og præcis fem multiple choice-spørgsmål med fire forskellige svar, correctIndex fra 0 til 3 og en faglig forklaring. Spørg både til begreber, sammenhænge og anvendelse. Brug kun forhold der understøttes af materialet. Undgå kursuspraktik. Skriv selvstændigt; kopiér ikke kildetekst.' }, () => {});
+    query: `Lav én læsedel om ${title}: ${focus || title}. Brug de relevante faglige afsnit i materialet.`,
+    task: coverage
+      ? 'Skriv på dansk med engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit om præcis den valgte læsedel: hvad begreberne betyder, hvordan de hænger sammen, og hvorfor de er vigtige i et AI-system. Giv ét konkret eksempel. Lav præcis fem multiple choice-spørgsmål om det, der lige er forklaret; fire forskellige svar, correctIndex 0-3 og en kort forklaring. Quizzen er et checkpoint for denne læsedel, ikke for hele emnet. Undgå kommandosyntaks og kursuspraktik. Brug kun forhold understøttet af materialet; kopiér ikke teksten.'
+      : 'Skriv på dansk med centrale engelske fagtermer i parentes. Returner kun JSON. Lav 3-4 korte teoriafsnit, ét konkret eksempel og præcis fem multiple choice-spørgsmål med fire forskellige svar, correctIndex 0-3 og en faglig forklaring. Dæk forskellige begreber, sammenhænge og anvendelse. Brug kun forhold understøttet af materialet; kopiér ikke teksten.' }, () => {});
   if (!result || result.partial) throw new Error('Læseforløbet blev afbrudt. Prøv igen.');
   return parseGeneratedLesson(result.text);
 }
@@ -658,12 +667,12 @@ const openLesson = createLessonView({ activeCourse, persist, showPage, renderTex
     $('question').focus();
     $('chat-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
   },
-  generateLesson: (id, title) => buildGeneratedLesson(activeCourse(), id, title)
+  generateLesson: (id, title, plannedIndex) => buildGeneratedLesson(activeCourse(), id, title, false, plannedIndex)
 });
 const lessonButton = document.createElement('button'); lessonButton.id = 'prepare-lessons'; lessonButton.type = 'button'; lessonButton.className = 'secondary'; lessonButton.textContent = 'Lav Læs og forstå til alle emner';
 const trainingButton = document.createElement('button'); trainingButton.id = 'prepare-training'; trainingButton.type = 'button'; trainingButton.className = 'secondary'; trainingButton.textContent = 'Generér træning til alle emner';
-const lessonStatus = document.createElement('p'); lessonStatus.className = 'hint'; lessonStatus.setAttribute('role','status');
-const trainingStatus = document.createElement('p'); trainingStatus.className = 'hint'; trainingStatus.setAttribute('role','status');
+const lessonStatus = document.createElement('p'); lessonStatus.id = 'prepare-lessons-status'; lessonStatus.className = 'hint'; lessonStatus.setAttribute('role','status');
+const trainingStatus = document.createElement('p'); trainingStatus.id = 'prepare-training-status'; trainingStatus.className = 'hint'; trainingStatus.setAttribute('role','status');
 document.querySelector('.reading-heading').append(lessonButton);
 document.querySelector('.reading-overview').insertBefore(lessonStatus, $('reading-topics'));
 document.querySelector('.training-toolbar').insertBefore(trainingButton, $('random-training'));
@@ -682,7 +691,7 @@ async function buildPreparedTraining(course, skill, level) {
     query: `Lav tre træningsopgaver om ${skill.title} på niveau ${LEVELS[level].label}.`,
     task: task + ' Ingen citater, kildehenvisninger eller spørgsmål om kursuspraktik.' }, () => {});
   if (!result || result.partial) throw new Error('Genereringen blev afbrudt.');
-  return parsePreparedTraining(result.text, course, skill.id, level);
+  return parsePreparedTraining(result.text, course, skill.id, level).map(item => ({ ...item, sources: result.sources }));
 }
 
 async function prepareAll(kind) {
@@ -691,18 +700,22 @@ async function prepareAll(kind) {
   const course = activeCourse(); if (!course) return;
   const status = kind === 'lessons' ? lessonStatus : trainingStatus;
   const skills = skillsForCourse(course).filter(skill => skill.sources.length && skill.origin !== 'history');
-  const pending = skills.filter(skill => kind === 'lessons' ? !course.generatedLessons?.[skill.id]
-    : !CONCEPT_QUESTIONS[skill.id] && (course.preparedQuestions?.[levelKey(skill.id,difficultyOf(course.levels?.[skill.id]))]?.length || 0) < 3);
+  const pending = kind === 'lessons'
+    ? skills.flatMap(skill => lessonCoverage(skill.id)
+      ? lessonCoverage(skill.id).map((_, plannedIndex) => ({ skill, plannedIndex })).filter(job => !course.generatedLessonStages?.[skill.id]?.[job.plannedIndex])
+      : course.generatedLessons?.[skill.id] ? [] : [{ skill, plannedIndex: null }])
+    : skills.filter(skill => !CONCEPT_QUESTIONS[skill.id] && difficultyOf(course.levels?.[skill.id]) !== 'drawing' && (course.preparedQuestions?.[levelKey(skill.id,difficultyOf(course.levels?.[skill.id]))]?.length || 0) < 3).map(skill => ({ skill }));
   if (!pending.length) { status.textContent = 'Alle emner er allerede forberedt på de valgte niveauer.'; return; }
   state.preparingAll = true; controls();
   let done = 0; const failed = [];
-  for (const skill of pending) {
+  for (const { skill, plannedIndex } of pending) {
     if (!state.engine || activeCourse()?.id !== course.id) break;
-    status.textContent = `${done + failed.length + 1}/${pending.length}: ${skill.title} …`;
+    status.textContent = `${done + failed.length + 1}/${pending.length}: ${skill.title}${plannedIndex == null ? '' : ` · del ${plannedIndex + 1}`} …`;
     try {
       if (kind === 'lessons') {
-        const lesson = await buildGeneratedLesson(course, skill.id, skill.title, true);
-        course.generatedLessons ??= {}; course.generatedLessons[skill.id] = lesson;
+        const lesson = await buildGeneratedLesson(course, skill.id, skill.title, true, plannedIndex);
+        if (plannedIndex == null) { course.generatedLessons ??= {}; course.generatedLessons[skill.id] = lesson; }
+        else { course.generatedLessonStages ??= {}; (course.generatedLessonStages[skill.id] ??= [])[plannedIndex] = lesson; }
       } else {
         const level = difficultyOf(course.levels?.[skill.id]);
         const items = await buildPreparedTraining(course, skill, level);
@@ -710,12 +723,12 @@ async function prepareAll(kind) {
       }
       done++; persist();
     } catch (error) {
-      failed.push(`${skill.title}: ${error.message}`);
+      failed.push(`${skill.title}${plannedIndex == null ? '' : ` del ${plannedIndex + 1}`}: ${error.message}`);
       if (state.stop || !state.engine) break;
     }
   }
   state.preparingAll = false; controls();
-  status.textContent = `${done} emner forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}. Du kan køre knappen igen for de manglende.`;
+  status.textContent = `${done} ${kind === 'lessons' ? 'læsedel(e)' : 'emne(r)'} forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}. Du kan køre knappen igen for de manglende.`;
   if (kind === 'training') renderTraining();
 }
 document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => showPage(button.dataset.page)));
@@ -786,9 +799,9 @@ function maybeStartExercise() {
 function presentQuestion(skill, item, origin) {
   const course=activeCourse(); rememberQuestion(course,skill.id,item,origin);
   state.activeSkillId=skill.id; state.exerciseSkillId=skill.id; state.exerciseId=crypto.randomUUID();
-  state.exercise=item.question; state.exerciseSources=[]; state.assessment=null; state.exerciseFailed=false;
+  state.exercise=item.question; state.exerciseSources=item.sources || []; state.assessment=null; state.exerciseFailed=false;
   state.drawing=[];
-  $('exercise').hidden=false; renderMathText($('exercise-question'),state.exercise); $('exercise-sources').textContent=''; $('answer').value=''; renderAssessment(null); persist();
+  $('exercise').hidden=false; renderMathText($('exercise-question'),state.exercise); $('exercise-sources').textContent=state.exerciseSources.length ? sourceText(state.exerciseSources) : ''; $('exercise-sources').hidden=!state.exerciseSources.length; $('answer').value=''; renderAssessment(null); persist();
 }
 async function createExercise() {
   if (state.busy || state.loading || state.importing || state.initializing) return;
@@ -816,7 +829,7 @@ async function createExercise() {
   $('exercise').hidden=false; $('exercise-question').textContent='Laver et nyt begrebsspørgsmål …'; $('answer-form').hidden=true; $('feedback').hidden=true;
   try {
     const choiceSchema={...QUESTION_SCHEMA,properties:{...QUESTION_SCHEMA.properties,choices:{type:'array',items:{type:'string'},minItems:4,maxItems:4},correctIndex:{type:'integer',minimum:0,maximum:3},steps:{type:'array',items:{type:'string'},minItems:1,maxItems:8}},required:[...QUESTION_SCHEMA.required,'choices','correctIndex','steps']};
-    const instruction=state.difficulty==='medium' ? 'Lav et dansk multiple choice-spørgsmål med præcis fire forskellige muligheder, kun ét fagligt korrekt svar og tre plausible, forkerte svar. Returner JSON question, answer (facit og forklaring), choices (fire tekster), correctIndex (0 til 3), steps (2 til 5 korte løsningstrin med regel, indsatte tal og mellemregninger; ved begrebsspørgsmål forklares begrundelsen). Ingen bogstaver foran valgene.' : state.difficulty==='hard' ? 'Lav en svær dansk anvendelsesopgave med to deltrin, begrundelse eller beregning. Returner JSON question (højst 35 ord) og answer (facit med mellemtrin, højst 90 ord).' : 'Lav et let dansk begynderspørgsmål. Returner JSON question og answer. Ét fagligt begreb eller enkelt regneeksempel.';
+    const instruction=state.difficulty==='medium' ? 'Lav et dansk multiple choice-spørgsmål med præcis fire forskellige muligheder, kun ét fagligt korrekt svar og tre plausible, forkerte svar. Returner JSON question, answer (facit og forklaring), choices (fire tekster), correctIndex (0 til 3), steps (2 til 5 korte løsningstrin med regel, indsatte tal og mellemregninger; ved begrebsspørgsmål forklares begrundelsen). Ingen bogstaver foran valgene.' : state.difficulty==='hard' ? 'Lav en svær dansk anvendelsesopgave med to deltrin, begrundelse eller beregning. Returner JSON question (højst 35 ord) og answer (facit med mellemtrin, højst 90 ord).' : 'Lav et let dansk begynderspørgsmål. Returner JSON med question og answer. Spørgsmålet skal begynde med Hvad, Hvordan, Hvorfor, Forklar eller Sammenlign og højst fylde 50 ord. answer skal give facit med en kort faglig forklaring, også når facit kun er ét ord.';
     const result=await generate({topic:skill.title,documents:topicDocuments(state.documents,skill),schema:state.difficulty==='medium'?choiceSchema:QUESTION_SCHEMA,query:'Emne: '+skill.title+'. Niveau: '+LEVELS[state.difficulty].label+'. Tidligere spørgsmål: '+previous+'. Faglige ankre: '+anchors.slice(0,450)+'. Vinkel: '+angle+'. Variation: '+crypto.randomUUID().slice(0,8),task:instruction+' Selvstændigt spørgsmål uden citater, materialehenvisninger eller kursuspraktik. Undgå tidligere spørgsmål.'},()=>{});
     if (!result || result.partial) throw new Error('AI’en afsluttede ikke den nye opgave. Prøv igen; intet er talt.');
     const parsed=parseNewQuestion(result.text,course,skill.id); const item=finishAIQuestion(parsed,JSON.parse(result.text),state.difficulty,course.questionHistory[skill.id] || []); presentQuestion(skill,item,'ai'); notice('Nyt AI-spørgsmål. Facit og bedømmelse er vejledende.');
@@ -907,7 +920,7 @@ $('answer-form').addEventListener('submit', async event => {
     storeAssessment(assessment,conceptReference,run);
   } catch (error) { notice(error.message); $('feedback').textContent = 'Feedback kunne ikke gives.'; }
 });
-window.addEventListener('beforeunload', event => { if (state.busy || state.importing || pendingSaves || saveFailed || profile?.pending()) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => { if (state.preparingAll || state.busy || state.importing || pendingSaves || saveFailed || profile?.pending()) { event.preventDefault(); event.returnValue = ''; } });
 modelInfo(); controls(); const gpuReady = checkGPU();
 initializeCourses().then(() => {
   profile = initializeProfile({

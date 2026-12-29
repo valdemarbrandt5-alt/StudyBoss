@@ -1,5 +1,5 @@
 import { parseNewQuestion, questionKey } from './learning.js';
-import { finishAIQuestion } from './difficulty.js';
+import { finishAIQuestion, levelKey } from './difficulty.js';
 
 export const TRAINING_BATCH_SCHEMA = {
   type: 'object',
@@ -16,7 +16,7 @@ export function parsePreparedTraining(text, course, skillId, level) {
   try { value = JSON.parse(text); } catch { throw new Error('AI’en gav ikke færdige træningsopgaver.'); }
   if (!Array.isArray(value.questions) || value.questions.length < 1 || value.questions.length > 4) throw new Error('AI’en gav et forkert antal træningsopgaver.');
   const seen = new Set((course.questionHistory?.[skillId] || []).map(item => questionKey(skillId, item.question)));
-  const existing = course.preparedQuestions?.[`${skillId}::${level}`] || [];
+  const existing = course.preparedQuestions?.[levelKey(skillId,level)] || [];
   for (const item of existing) seen.add(questionKey(skillId, item.question));
   const results = [];
   for (const raw of value.questions) {
@@ -31,7 +31,7 @@ export function parsePreparedTraining(text, course, skillId, level) {
 }
 
 export function takePreparedQuestion(course, skillId, level) {
-  const key = `${skillId}::${level}`;
+  const key = levelKey(skillId,level);
   const queue = course.preparedQuestions?.[key];
   if (!queue?.length) return null;
   return queue.shift();

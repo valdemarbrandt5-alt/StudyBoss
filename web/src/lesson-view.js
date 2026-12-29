@@ -1,4 +1,5 @@
-import { lessonFor, lessonProgress, answerLesson } from './lessons.js';
+import { lessonFor, lessonProgress, answerLesson, lessonStage, advanceLessonStage } from './lessons.js';
+import { lessonCoverage } from './lesson-coverage.js';
 
 export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, practiceOral }) {
   const page = document.createElement('section'); page.id = 'page-lesson'; page.className = 'page'; page.hidden = true;
@@ -14,17 +15,26 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     const node = element('button', text, parent, className); node.type = 'button'; node.onclick = action; return node;
   };
   function render() {
-    const course = activeCourse(), lesson = lessonFor(selectedId, course); if (!course) return;
+    const course = activeCourse(); if (!course) return;
+    const stage = lessonStage(course, selectedId), lesson = lessonFor(selectedId, course);
     const progress = lesson ? lessonProgress(course, selectedId) : null; page.replaceChildren();
     window.scrollTo({ top: 0, behavior: 'instant' });
     button('← Tilbage til læseplanen', page, () => showPage('chat'));
     element('p', 'LÆS · FORSTÅ · PRØV SELV', page, 'eyebrow');
     const heading = element('h1', selectedTitle, page); heading.tabIndex = -1;
-    if (lesson) button('Lav nyt forløb med lokal AI ud fra mine filer', page, () => createAiLesson(), 'secondary').disabled = generating;
+    const coverage = lessonCoverage(selectedId);
+    if (coverage) {
+      const scope = element('section', '', page, 'card');
+      element('h2', `Læsedel ${stage.index + 1} af ${stage.total}`, scope);
+      element('p', stage.title, scope);
+      element('p', 'Læs denne del og svar på fem spørgsmål. Derefter fortsætter du til næste del af samme emne.', scope, 'hint');
+      if (stage.index > 0) button('← Forrige læsedel', scope, () => { course.lessonStageIndex[selectedId] = stage.index - 1; persist(); render(); });
+    }
+    if (lesson && !stage?.legacy) button('Lav denne læsedel igen med lokal AI', page, () => createAiLesson(), 'secondary').disabled = generating;
     if (generationError) element('p', generationError, page, 'hint');
     if (!lesson) {
-      element('p', generating ? 'AI’en laver dit læseforløb …' : 'Lav et forløb med teori, eksempel og fem spørgsmål ud fra materialet til dette emne.', page, 'hint');
-      button(generating ? 'Arbejder …' : 'Lav forløb med lokal AI →', page, () => createAiLesson(), 'primary').disabled = generating;
+      element('p', generating ? 'AI’en laver denne læsedel …' : 'Lav teori, et eksempel og fem spørgsmål til denne læsedel ud fra dit materiale.', page, 'hint');
+      button(generating ? 'Arbejder …' : 'Lav denne læsedel med lokal AI →', page, () => createAiLesson(), 'primary').disabled = generating;
       return;
     }
     const wordCount = lesson.theory.reduce((count, section) => count + section.text.split(/\s+/).length, 0);
@@ -47,14 +57,15 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     const quiz = element('section', '', page, 'card lesson-quiz');
     if (progress.index >= 5) {
       const correct = progress.answers.filter(answer => answer.correct).length;
-      element('h2', `Forløbet er færdigt · ${correct} af 5 rigtige`, quiz);
-      element('p', correct === 5 ? 'Godt klaret! Du kan nu gå videre til fri træning.' : 'Læs forklaringerne til de spørgsmål, der drillede, og prøv gerne igen.', quiz);
+      element('h2', `Quizzen er færdig · ${correct} af 5 rigtige i dette forløb`, quiz);
+      element('p', correct === 5 ? 'Du klarede spørgsmålene til denne læsedel.' : 'Læs forklaringerne til de spørgsmål, der drillede, og prøv gerne igen.', quiz);
       for (const [index, question] of lesson.questions.entries()) {
         element('h3', `${progress.answers[index]?.correct ? '✓' : '↻'} ${question.question}`, quiz);
         element('p', question.explanation, quiz);
       }
-      button('Læs og prøv igen', quiz, () => { course.lessons[selectedId] = { version: lesson.version, started: false, answers: [], index: 0, previous: progress.answers }; persist(); render(); });
-      button('Øv mundtligt på engelsk →', quiz, () => practiceOral(selectedTitle));
+      button('Læs og prøv igen', quiz, () => { course.lessons[stage?.key || selectedId] = { version: lesson.version, started: false, answers: [], index: 0, previous: progress.answers }; persist(); render(); });
+      if (stage && stage.index < stage.total - 1) button('Læs næste del af emnet →', quiz, () => { if (advanceLessonStage(course, selectedId)) { persist(); render(); if (!lessonFor(selectedId, course)) createAiLesson(); } }, 'primary');
+      else button('Øv mundtligt på engelsk →', quiz, () => practiceOral(selectedTitle));
       return;
     }
     const index = progress.index, question = lesson.questions[index], answer = progress.answers[index];
@@ -79,12 +90,15 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
   }
   async function createAiLesson() {
     if (generating) return;
-    const id = selectedId, course = activeCourse(); generating = true; generationError = ''; render();
+    const id = selectedId, course = activeCourse(), stage = lessonStage(course, id);
+    if (stage?.legacy) return;
+    generating = true; generationError = ''; render();
     try {
-      const lesson = await generateLesson(id, selectedTitle);
+      const lesson = await generateLesson(id, selectedTitle, stage?.plannedIndex);
       if (activeCourse() !== course) return;
-      course.generatedLessons ??= {}; course.generatedLessons[id] = lesson;
-      course.lessons ??= {}; delete course.lessons[id]; persist();
+      if (stage) { course.generatedLessonStages ??= {}; (course.generatedLessonStages[id] ??= [])[stage.plannedIndex] = lesson; }
+      else { course.generatedLessons ??= {}; course.generatedLessons[id] = lesson; }
+      course.lessons ??= {}; delete course.lessons[stage?.key || id]; persist();
     } catch (error) { generationError = error.message || 'Forløbet kunne ikke laves. Prøv igen.'; }
     finally { generating = false; if (selectedId === id) render(); }
   }

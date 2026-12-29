@@ -1,10 +1,24 @@
 import { CONCEPT_QUESTIONS } from './concepts.js';
 
 import { LESSON_THEORY } from './lesson-theory.js';
+import { lessonCoverage } from './lesson-coverage.js';
+
+export function lessonStage(course, id) {
+  const coverage = lessonCoverage(id);
+  if (!course || !coverage) return null;
+  const legacy = !!course.generatedLessons?.[id];
+  const total = coverage.length + Number(legacy);
+  const index = Math.min(Math.max(0, course.lessonStageIndex?.[id] || 0), total - 1);
+  if (legacy && index === 0) return { index, total, title: 'Din tidligere læsedel', key: id, legacy: true, lesson: course.generatedLessons[id] };
+  const plannedIndex = index - Number(legacy);
+  return { index, total, plannedIndex, title: coverage[plannedIndex], key: `${id}::part-${plannedIndex}`, legacy: false, lesson: course.generatedLessonStages?.[id]?.[plannedIndex] || null };
+}
 
 // Lessons deliberately share the established beginner references, so every quiz
 // answer is taught here. They do not depend on an AI download or PDF fragments.
 export function lessonFor(id, course) {
+  const stage = lessonStage(course, id);
+  if (stage) return stage.lesson;
   if (course?.generatedLessons?.[id]) return course.generatedLessons[id];
   const bank = CONCEPT_QUESTIONS[id]; if (!bank) return null;
   const selected = bank.slice(0, 5);
@@ -22,11 +36,19 @@ export function lessonFor(id, course) {
 export function lessonProgress(course, id) {
   const lesson = lessonFor(id, course); if (!lesson) return null;
   course.lessons ??= {};
-  const saved = course.lessons[id];
+  const key = lessonStage(course, id)?.key || id;
+  const saved = course.lessons[key];
   if (!saved || saved.version !== lesson.version || !Array.isArray(saved.answers)) {
-    course.lessons[id] = { version: lesson.version, started: false, answers: [], index: 0 };
+    course.lessons[key] = { version: lesson.version, started: false, answers: [], index: 0 };
   }
-  return course.lessons[id];
+  return course.lessons[key];
+}
+
+export function advanceLessonStage(course, id) {
+  const stage = lessonStage(course, id), progress = lessonProgress(course, id);
+  if (!stage || !progress || progress.index < 5 || stage.index >= stage.total - 1) return false;
+  course.lessonStageIndex ??= {}; course.lessonStageIndex[id] = stage.index + 1;
+  return true;
 }
 
 export function answerLesson(course, id, choice) {

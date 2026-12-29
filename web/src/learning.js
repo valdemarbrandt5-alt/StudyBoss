@@ -14,8 +14,9 @@ export function questionReference(course, skillId, question) {
 }
 export function parseNewQuestion(text, course, skillId) {
   let item; try { item=JSON.parse(text); } catch { throw new Error('AI’en gav ikke en færdig opgave. Prøv igen.'); }
-  if (typeof item?.question !== 'string' || typeof item.answer !== 'string' || item.question.length < 12 || item.question.length > 260 || item.answer.length < 8 || item.answer.length > 800) throw new Error('AI-opgaven har ikke en brugbar form. Prøv igen.');
+  if (typeof item?.question !== 'string' || typeof item.answer !== 'string') throw new Error('AI-opgaven har ikke en brugbar form. Prøv igen.');
   item.question=item.question.trim(); item.answer=item.answer.trim();
+  if (item.question.length < 8 || item.question.length > 500 || item.answer.length < 2 || item.answer.length > 1200) throw new Error('AI-opgaven har ikke en brugbar form. Prøv igen.');
   if (!/^(hvad|hvordan|hvorfor|forklar|beregn|beskriv|løs|find|sammenlign|en |et )/iu.test(item.question) || /tekstuddrag|kildeuddrag|materialet|teksten|eksamen|kursusplan|https?:|»|«/iu.test(item.question)) throw new Error('AI-opgaven var ikke et selvstændigt begrebsspørgsmål. Prøv igen.');
   if ((course.questionHistory[skillId] || []).some(old => questionKey(skillId,old.question) === questionKey(skillId,item.question))) throw new Error('AI’en gentog en tidligere opgave. Prøv igen for en ny.');
   return {question:item.question.trim(),answer:item.answer.trim()};

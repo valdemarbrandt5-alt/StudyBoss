@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONCEPT_QUESTIONS } from '../src/concepts.js';
-import { lessonFor, lessonProgress, answerLesson } from '../src/lessons.js';
+import { lessonFor, lessonProgress, answerLesson, lessonStage, advanceLessonStage } from '../src/lessons.js';
 import { parseGeneratedLesson } from '../src/generated-lesson.js';
 
 test('every supported topic teaches exactly five valid questions', () => {
@@ -51,4 +51,29 @@ test('a material-generated lesson can be saved and used in both AI Systems and D
     assert.equal(answerLesson(course, id, 0), true);
   }
   assert.throws(() => parseGeneratedLesson(JSON.stringify({ ...raw, questions: raw.questions.slice(0, 4) })));
+});
+
+test('AI Systems reading advances one checkpoint at a time and keeps each part separate', () => {
+  const id = 'concept-api-http';
+  const lesson = { version: 1, theory: [], example: {}, questions: Array.from({ length: 5 }, (_, i) => ({ question: `Question ${i}`, choices: ['A', 'B', 'C', 'D'], correctIndex: 0, explanation: 'A' })) };
+  const course = { generatedLessonStages: { [id]: [lesson, lesson] }, lessonStageIndex: {} };
+  assert.equal(lessonStage(course, id).total, 5);
+  assert.equal(advanceLessonStage(course, id), false);
+  const progress = lessonProgress(course, id); progress.started = true;
+  for (let i = 0; i < 5; i++) { assert.equal(answerLesson(course, id, 0), true); progress.index++; }
+  assert.equal(advanceLessonStage(course, id), true);
+  assert.equal(lessonStage(course, id).index, 1);
+  assert.equal(lessonProgress(course, id).index, 0);
+  assert.equal(course.lessons[`${id}::part-0`].index, 5);
+});
+
+test('an existing completed reading remains completed before new parts', () => {
+  const id = 'concept-api-http';
+  const lesson = { version: 1, theory: [], example: {}, questions: Array.from({ length: 5 }, (_, i) => ({ question: `Question ${i}`, choices: ['A', 'B', 'C', 'D'], correctIndex: 0, explanation: 'A' })) };
+  const course = { generatedLessons: { [id]: lesson }, lessons: { [id]: { version: 1, started: true, answers: Array.from({ length: 5 }, () => ({ choice: 0, correct: true })), index: 5 } } };
+  assert.equal(lessonStage(course, id).total, 6);
+  assert.equal(lessonProgress(course, id).index, 5);
+  assert.equal(advanceLessonStage(course, id), true);
+  assert.equal(lessonStage(course, id).plannedIndex, 0);
+  assert.equal(course.lessons[id].index, 5);
 });

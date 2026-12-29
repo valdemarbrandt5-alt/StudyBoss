@@ -105,7 +105,7 @@ export function conceptGradingTask(medal = false) {
 }
 
 export function randomTrainingSkill(skills, currentId = '', random = Math.random) {
-  const eligible = skills.filter(skill => CONCEPT_QUESTIONS[skill.id] && skill.sources.length);
+  const eligible = skills.filter(skill => skill.sources.length);
   const others = eligible.filter(skill => skill.id !== currentId);
   const pool = others.length ? others : eligible;
   return pool.length ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))] : null;

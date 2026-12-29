@@ -4,12 +4,12 @@ import {CONCEPT_QUESTIONS, randomTrainingSkill} from '../src/concepts.js';
 import {webReadingFor} from '../src/reading.js';
 import {newCourse,normalizeWorkspace} from '../src/storage.js';
 const skills=[{id:'concept-networks',sources:['notes']},{id:'concept-cnn',sources:['notes']},{id:'concept-gradient',sources:['notes']}];
-test('random mode chooses only supported topics in this course and avoids the current topic',()=>{
+test('random mode includes new material topics and avoids the current topic',()=>{
   for(let i=0;i<100;i++) {
     const next=randomTrainingSkill(skills,'concept-networks',()=>i/100);
     assert.notEqual(next.id,'concept-networks'); assert.ok(skills.includes(next));
   }
-  assert.equal(randomTrainingSkill([{id:'custom',sources:['x']},{id:'concept-cnn',sources:[]}]),null);
+  assert.equal(randomTrainingSkill([{id:'custom',sources:['x']},{id:'concept-cnn',sources:[]}]).id,'custom');
   assert.equal(randomTrainingSkill([],''),null);
   assert.equal(randomTrainingSkill([skills[0]],skills[0].id).id,skills[0].id);
 });

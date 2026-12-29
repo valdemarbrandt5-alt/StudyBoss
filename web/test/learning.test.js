@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newCourse,normalizeWorkspace} from '../src/storage.js';
 import {rememberQuestion,unusedSeed,parseNewQuestion,saveMistake,migrateLearning,questionReference,continuingVariant} from '../src/learning.js';
+test('new AI Systems questions accept concise technical answers and longer standalone prompts', () => {
+  const course = { questionHistory: {} };
+  assert.equal(parseNewQuestion(JSON.stringify({ question: 'Hvad står IP for?', answer: 'IP' }), course, 'concept-api-http').answer, 'IP');
+  const question = `Forklar hvordan en klient sender et billede til en AI API-server, og hvordan serveren returnerer en forudsigelse. ${'Beskriv dataflowet. '.repeat(12)}`;
+  assert.ok(question.length > 260 && question.length < 500);
+  assert.equal(parseNewQuestion(JSON.stringify({ question, answer: 'Klienten sender billeddata til serveren, der returnerer en forudsigelse.' }), course, 'concept-api-servers').question, question.trim());
+});
 test('ten seeds are offered once; generation history can continue beyond the old bank size',()=>{
   const course=newCourse('ML','ml'),id='concept-networks';
   for(let i=0;i<10;i++){const seed=unusedSeed(course,id);assert.ok(seed);rememberQuestion(course,id,seed);}
