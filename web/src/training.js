@@ -13,16 +13,48 @@ const CONCEPTS = [
   ['photosynthesis', 'Fotosyntese', /photosynthesis|fotosyntese/iu],
   ['fractions', 'Brøker og procent', /\bbrøker?\b|\bfractions?\b|procentregning/iu],
 ];
+// The infrastructure course is organized around systems, not neural-network training.
+// Keep its exam topics together so generic keyword hits do not turn it into a DL plan.
+const AI_SYSTEMS = [
+  ['api-http', 'API og HTTP', /\bAPI\b|\bHTTP\b|\bHTTPS\b|\bURL\b|\bDNS\b|\bIP address\b|\brequest.response\b/iu],
+  ['api-servers', 'AI API-servere', /\bFastAPI\b|\bPydantic\b|\bendpoints?\b|\brate limit(?:ing)?\b|\bauthentication\b|\binference\b/iu],
+  ['hardware', 'AI-hardware', /\bVon Neumann\b|\bCPU\b|\bGPU\b|\bTPU\b|\bNPU\b|\bmemory bandwidth\b/iu],
+  ['containers', 'Containere og Docker', /\bcontainers?\b|\bDocker\b|\bDockerfile\b|\bOCI\b|\bvolumes?\b|\bimages?\b/iu],
+  ['cloud', 'Cloud deployment', /\bcloud\b|\bvirtual machines?\b|\bVM\b|\breverse proxy\b|\bNginx\b|\bcertificate authority\b/iu],
+  ['edge', 'Edge og self-hosting', /\bedge\b|\bself.hosting\b|\bNAT\b|\bCGNAT\b|\bRaspberry Pi\b|\bJetson\b|\bport forwarding\b/iu],
+];
+const allConcepts = [...CONCEPTS, ...AI_SYSTEMS];
+const moduleTopics = {
+  'A.1': 'api-http', 'A.2': 'api-http',
+  'A.3': 'api-servers', 'A.4': 'api-servers',
+  'B.1': 'hardware', 'B.2': 'containers', 'B.3': 'containers',
+  'B.4': 'cloud', 'B.5': 'edge'
+};
+function matchesAiSystemsDocument(doc, id, pattern) {
+  const module = String(doc.text || '').slice(0, 500).match(/Module\s+([AB]\.\d)\s*:/iu)?.[1];
+  if (module) return moduleTopics[module] === id;
+  if (/AI Systems\s*&\s*Infrastructure\s*\nIntroduction/iu.test(String(doc.text || '').slice(0, 150))) return false;
+  return pattern.test(doc.text || '');
+}
+function isAiSystemsCourse(course) {
+  const name = String(course.name || '').toLocaleLowerCase('da');
+  const text = (course.documents || []).map(doc => doc.text || '').join('\n');
+  return /ai systems?|ai.systemer|infrastructure/iu.test(name)
+    || (AI_SYSTEMS.filter(([, , pattern]) => pattern.test(text)).length >= 5
+      && /\bFastAPI\b/iu.test(text) && /\bDocker\b/iu.test(text));
+}
 export function matchesSkillText(text, skill) {
-  const pattern = CONCEPTS.find(([id]) => skill?.id === `concept-${id}`)?.[2];
+  const pattern = allConcepts.find(([id]) => skill?.id === `concept-${id}`)?.[2];
   if (pattern) return pattern.test(text);
   const words = skill?.title?.toLocaleLowerCase('da').match(/[\p{L}]{4,}/gu) || [];
   return words.length > 0 && words.some(word => String(text).toLocaleLowerCase('da').includes(word));
 }
 export function skillsForCourse(course) {
   const documents = course.documents || [];
-  const skills = CONCEPTS.flatMap(([id, title, pattern]) => {
-    const sources = documents.filter(doc => pattern.test(doc.text)).map(doc => doc.name);
+  const catalogue = isAiSystemsCourse(course) ? AI_SYSTEMS : CONCEPTS;
+  const skills = catalogue.flatMap(([id, title, pattern]) => {
+    const sources = documents.filter(doc => catalogue === AI_SYSTEMS
+      ? matchesAiSystemsDocument(doc, id, pattern) : pattern.test(doc.text || '')).map(doc => doc.name);
     return sources.length ? [{ id: `concept-${id}`, title, sources, origin: 'keywords' }] : [];
   });
   for (const custom of course.skills || []) skills.push({ ...custom, origin: 'manual', sources: documents.map(doc => doc.name) });
@@ -75,9 +107,9 @@ export function substantivePassages(text) {
   });
 }
 export function topicDocuments(documents, skill) {
-  const pattern = CONCEPTS.find(([id]) => skill?.id === `concept-${id}`)?.[2];
+  const pattern = allConcepts.find(([id]) => skill?.id === `concept-${id}`)?.[2];
   const words = skill?.title.toLocaleLowerCase('da').match(/[\p{L}]{4,}/gu) || [];
-  return documents.flatMap(doc => {
+  return documents.filter(doc => !skill?.sources?.length || skill.sources.includes(doc.name)).flatMap(doc => {
     const parts = substantivePassages(doc.text);
     const hits = parts.map((line, i) => (pattern ? pattern.test(line) : !words.length || words.some(word => line.toLocaleLowerCase('da').includes(word))) ? i : -1).filter(i => i >= 0);
     const selected = new Set(); for (const i of hits) for (let j = Math.max(0, i - 1); j <= Math.min(parts.length - 1, i + 1); j++) selected.add(j);
@@ -97,7 +129,7 @@ export function validExercise(text, skill, previous = []) {
   if (!text || text.length > 700 || ADMIN.test(text) || !/^(forklar|beregn|beskriv|hvordan|hvad|hvorfor|sammenlign|vis|udled)\b/iu.test(text.trim()) || /kan ikke|ingen fagligt|som AI|kildeuddraget mangler/iu.test(text)) return false;
   const normalized = value => value.toLocaleLowerCase('da').replace(/[^\p{L}\p{N}]/gu, '');
   if (previous.some(value => normalized(value) === normalized(text))) return false;
-  const pattern = CONCEPTS.find(([id]) => skill?.id === `concept-${id}`)?.[2];
+  const pattern = allConcepts.find(([id]) => skill?.id === `concept-${id}`)?.[2];
   return !pattern || pattern.test(text);
 }
 

@@ -50,3 +50,21 @@ test('an unknown subject still offers its own reading material without invented 
   assert.ok(topics[0].referenceCount);
   assert.deepEqual(topics[0].resources, []);
 });
+test('AI Systems slides produce the six exam areas from their own modules', () => {
+  const modules = [
+    ['A.1', 'API Fundamentals', 'HTTP requests use a URL and send a response to the client.'],
+    ['A.2', 'Interacting with APIs in Python', 'An API client sends HTTP requests and reads responses.'],
+    ['A.3', 'API Server Fundamentals', 'FastAPI provides endpoints that accept requests from clients.'],
+    ['A.4', 'AI API Servers', 'Authentication protects inference endpoints from unauthorized use.'],
+    ['B.1', 'AI Hardware Infrastructure', 'A GPU uses parallel cores to accelerate AI workloads.'],
+    ['B.2', 'Container Fundamentals', 'A container uses an image to run isolated software.'],
+    ['B.3', 'Building AI-enabled Containers', 'A Dockerfile builds a container image for deployment.'],
+    ['B.4', 'Cloud Deployment', 'A cloud virtual machine runs the server on remote hardware.'],
+    ['B.5', 'Edge Deployment', 'Edge computing runs inference close to the data source.']
+  ];
+  const course = { name: 'AI Systemer', documents: modules.map(([id, title, body]) => ({ name: `${id}.pdf`, text: `AI Systems & Infrastructure\nModule ${id}: ${title}\nSide 1\n${body}` })) };
+  const plan = readingPlan(course);
+  assert.deepEqual(plan.map(topic => topic.title), ['API og HTTP', 'AI API-servere', 'AI-hardware', 'Containere og Docker', 'Cloud deployment', 'Edge og self-hosting']);
+  assert.deepEqual(plan.find(topic => topic.id === 'concept-hardware').materials.map(material => material.name), ['B.1.pdf']);
+  assert.ok(!plan.some(topic => topic.id === 'concept-networks'));
+});

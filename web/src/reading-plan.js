@@ -14,6 +14,12 @@ const goals = {
   'concept-probability': 'Start med sandsynligheder og fordelinger. Læs derefter om forventet værdi og spredning.',
   'concept-fractions': 'Læs om tæller, nævner og fællesnævner. Øv derefter at regne med brøker og omregne mellem brøk, decimaltal og procent.',
   'concept-photosynthesis': 'Start med lys, vand og kuldioxid. Læs derefter om kloroplaster og fotosyntesens delprocesser.'
+  ,'concept-api-http': 'Start med klient, server og HTTP. Følg en request fra URL og headers til response og statuskode.'
+  ,'concept-api-servers': 'Følg en request gennem FastAPI, validering, authentication, inferens og logging.'
+  ,'concept-hardware': 'Sammenlign CPU, GPU, TPU og NPU. Forklar, hvad træning og inferens kræver af hardwaren.'
+  ,'concept-containers': 'Skeln mellem image og container. Følg Dockerfile, port mapping, volumes og secrets.'
+  ,'concept-cloud': 'Sammenlign VM og container service. Forklar DNS, HTTPS og reverse proxy for en offentlig API.'
+  ,'concept-edge': 'Sammenlign cloud og edge. Forklar NAT, adgang udefra og backup ved self-hosting.'
 };
 
 function pages(text) {
@@ -31,7 +37,7 @@ export function readingPlan(course) {
   const documents = course.documents || [];
   const parsed = documents.map(doc => ({ doc, pages: pages(doc.text || '') }));
   return skillsForCourse(course).map(skill => {
-    const materials = parsed.flatMap(({ doc, pages }) => {
+    const materials = parsed.filter(({ doc }) => !skill.sources?.length || skill.sources.includes(doc.name)).flatMap(({ doc, pages }) => {
       const matching = pages.filter(page => skill.origin === 'general' || matchesSkillText(page.text, skill));
       const references = matching.flatMap(page => {
         const passages = substantivePassages(page.text).filter(text => skill.origin === 'general' || matchesSkillText(text, skill));
