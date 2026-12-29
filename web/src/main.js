@@ -67,6 +67,7 @@ const controls = () => {
   for (const button of document.querySelectorAll('.review-question')) button.disabled = state.busy || state.loading || state.importing || state.initializing;
   $('random-training').disabled = state.busy || state.loading || state.importing || state.initializing || !randomTrainingSkill(skillsForCourse(activeCourse() || {}));
   if ($('prepare-lessons')) $('prepare-lessons').disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing || !state.engine;
+  if ($('prepare-exams')) $('prepare-exams').disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing || !state.engine;
   if ($('prepare-training')) $('prepare-training').disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing || !state.engine;
   $('new-exercise').disabled ||= !!activeRun()?.completed;
   $('new-exercise').disabled = state.preparingAll || state.busy || state.loading || state.importing || state.initializing || (!state.engine && !CONCEPT_QUESTIONS[state.activeSkillId] && !activeCourse()?.preparedQuestions?.[levelKey(state.activeSkillId,state.difficulty)]?.length && !state.reviewKey && state.difficulty!=='drawing') || !!activeRun()?.completed;
@@ -464,6 +465,7 @@ function restoreCourse() {
   if (document.getElementById('page-lesson')?.hidden === false) showPage('chat');
   const course = activeCourse(); if (!course) return;
   if ($('prepare-lessons-status')) $('prepare-lessons-status').textContent = '';
+  if ($('prepare-exams-status')) $('prepare-exams-status').textContent = '';
   if ($('prepare-training-status')) $('prepare-training-status').textContent = '';
   invalidateCatalogueAttempts(course); migrateLearning(course);
   $('subject').value = course.name; $('topic').value = course.topic; $('notes').value = course.notes; $('answer').value = course.answer;
@@ -683,14 +685,14 @@ async function buildCheckpointQuiz(id, title, lesson, previous) {
   }
   throw lastError;
 }
-async function buildExamCheckpoint(course, id, title) {
+async function buildExamCheckpoint(course, id, title, allowBatch = false) {
   const skill = skillsForCourse(course).find(item => item.id === id);
   const documents = topicDocuments(course.documents, skill);
   if (!documents.length) throw new Error('Der mangler fagligt materiale til eksamensspørgsmålene.');
   const areas = lessonCoverage(id).map((part, index) => `${index + 1}. ${part}`).join(' / ');
   let lastError;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1800, schema: EXAM_SCHEMA, maxTokens: 2600,
+    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1800, schema: EXAM_SCHEMA, maxTokens: 2600, allowBatch,
       query: `Lav fem svære, forskellige mundtlige eksamensspørgsmål om ${title}. Dæk disse fem områder: ${areas}`,
       task: 'Returner kun JSON med questions: præcis fem objekter med question og expectedAnswer. Ét åbent spørgsmål pr. område i rækkefølge. Spørg på engelsk, så den studerende kan øve eksamenssproget. Bed om forklaring, sammenligning, begrundelse eller anvendelse i et AI-system. expectedAnswer skrives på engelsk med de centrale faglige pointer i 2-4 korte sætninger. Brug kun forhold fra materialet.' }, () => {});
     if (!result || result.partial) lastError = new Error('Eksamensspørgsmålene blev afbrudt. Prøv igen.');
@@ -720,14 +722,18 @@ const openLesson = createLessonView({ activeCourse, persist, showPage, renderTex
   gradeExam: gradeExamCheckpoint
 });
 const lessonButton = document.createElement('button'); lessonButton.id = 'prepare-lessons'; lessonButton.type = 'button'; lessonButton.className = 'secondary'; lessonButton.textContent = 'Lav Læs og forstå til alle emner';
+const examButton = document.createElement('button'); examButton.id = 'prepare-exams'; examButton.type = 'button'; examButton.className = 'secondary'; examButton.textContent = 'Lav svære eksamensspørgsmål til alle emner';
 const trainingButton = document.createElement('button'); trainingButton.id = 'prepare-training'; trainingButton.type = 'button'; trainingButton.className = 'secondary'; trainingButton.textContent = 'Generér træning til alle emner';
 const lessonStatus = document.createElement('p'); lessonStatus.id = 'prepare-lessons-status'; lessonStatus.className = 'hint'; lessonStatus.setAttribute('role','status');
+const examStatus = document.createElement('p'); examStatus.id = 'prepare-exams-status'; examStatus.className = 'hint'; examStatus.setAttribute('role','status');
 const trainingStatus = document.createElement('p'); trainingStatus.id = 'prepare-training-status'; trainingStatus.className = 'hint'; trainingStatus.setAttribute('role','status');
-document.querySelector('.reading-heading').append(lessonButton);
+document.querySelector('.reading-heading').append(lessonButton, examButton);
 document.querySelector('.reading-overview').insertBefore(lessonStatus, $('reading-topics'));
+document.querySelector('.reading-overview').insertBefore(examStatus, $('reading-topics'));
 document.querySelector('.training-toolbar').insertBefore(trainingButton, $('random-training'));
 document.querySelector('.training-toolbar').after(trainingStatus);
 lessonButton.onclick = () => prepareAll('lessons');
+examButton.onclick = () => prepareAll('exams');
 trainingButton.onclick = () => prepareAll('training');
 
 async function buildPreparedTraining(course, skill, level) {
@@ -748,14 +754,16 @@ async function prepareAll(kind) {
   if (state.preparingAll || state.busy || state.loading || state.importing) return;
   if (!state.engine) { $('settings').showModal(); notice('Start lokal AI først.'); return; }
   const course = activeCourse(); if (!course) return;
-  const status = kind === 'lessons' ? lessonStatus : trainingStatus;
+  const status = kind === 'lessons' ? lessonStatus : kind === 'exams' ? examStatus : trainingStatus;
   const skills = skillsForCourse(course).filter(skill => skill.sources.length && skill.origin !== 'history');
   const pending = kind === 'lessons'
     ? skills.flatMap(skill => lessonCoverage(skill.id)
       ? lessonCoverage(skill.id).map((_, plannedIndex) => ({ skill, plannedIndex })).filter(job => !course.generatedLessonStages?.[skill.id]?.[job.plannedIndex])
       : course.generatedLessons?.[skill.id] ? [] : [{ skill, plannedIndex: null }])
+    : kind === 'exams'
+      ? skills.filter(skill => lessonCoverage(skill.id) && !course.examCheckpoints?.[skill.id]?.questions?.length).map(skill => ({ skill, plannedIndex: null }))
     : skills.filter(skill => !CONCEPT_QUESTIONS[skill.id] && difficultyOf(course.levels?.[skill.id]) !== 'drawing' && (course.preparedQuestions?.[levelKey(skill.id,difficultyOf(course.levels?.[skill.id]))]?.length || 0) < 3).map(skill => ({ skill }));
-  if (!pending.length) { status.textContent = kind === 'lessons' ? 'Alle fundne læsedele er allerede forberedt og gemt.' : 'Alle emner er allerede forberedt på de valgte niveauer.'; return; }
+  if (!pending.length) { status.textContent = kind === 'lessons' ? 'Alle fundne læsedele er allerede forberedt og gemt.' : kind === 'exams' ? 'Fem svære eksamensspørgsmål er allerede gemt til hvert fundet AI Systemer-emne.' : 'Alle emner er allerede forberedt på de valgte niveauer.'; return; }
   state.preparingAll = true; controls();
   let done = 0; const failed = [];
   for (const { skill, plannedIndex } of pending) {
@@ -766,6 +774,9 @@ async function prepareAll(kind) {
         const lesson = await buildGeneratedLesson(course, skill.id, skill.title, true, plannedIndex);
         if (plannedIndex == null) { course.generatedLessons ??= {}; course.generatedLessons[skill.id] = lesson; }
         else { course.generatedLessonStages ??= {}; (course.generatedLessonStages[skill.id] ??= [])[plannedIndex] = lesson; }
+      } else if (kind === 'exams') {
+        const questions = await buildExamCheckpoint(course, skill.id, skill.title, true);
+        course.examCheckpoints ??= {}; course.examCheckpoints[skill.id] = { questions, answers: [], index: 0, draft: '' };
       } else {
         const level = difficultyOf(course.levels?.[skill.id]);
         const items = await buildPreparedTraining(course, skill, level);
@@ -778,7 +789,7 @@ async function prepareAll(kind) {
     }
   }
   state.preparingAll = false; controls();
-  status.textContent = `${done} ${kind === 'lessons' ? 'læsedel(e)' : 'emne(r)'} forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}.${done === pending.length ? ' Alle planlagte dele i denne kørsel er gemt.' : ' Du kan køre knappen igen for de manglende.'}`;
+  status.textContent = `${done} ${kind === 'lessons' ? 'læsedel(e)' : kind === 'exams' ? 'emne(r) med fem svære spørgsmål' : 'emne(r)'} forberedt og gemt${failed.length ? ` · ${failed.length} kunne ikke laves: ${failed.join(' / ')}` : ''}.${done === pending.length ? ' Alle planlagte dele i denne kørsel er gemt.' : ' Du kan køre knappen igen for de manglende.'}`;
   if (kind === 'training') renderTraining();
 }
 document.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => showPage(button.dataset.page)));

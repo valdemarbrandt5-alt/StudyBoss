@@ -218,7 +218,7 @@ progress { accent-color: var(--accent); }
 .training-toolbar { flex-wrap: wrap; } #random-training { margin-left: auto; }
 #topic-reading summary { cursor: pointer; }
 .reading-overview { margin: 0 0 36px; }
-.reading-heading { display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.reading-heading { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .reading-heading h2 { font-size: 26px; margin: 8px 0; letter-spacing: -.6px; }
 .reading-badge { color: var(--accent); background: var(--accent-soft); border-radius: 24px; padding: 8px 12px; font-size: 11px; }
 #reading-summary { color: var(--muted); font-size: 13px; }
