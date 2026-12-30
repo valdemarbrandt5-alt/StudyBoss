@@ -1,7 +1,8 @@
 import { lessonFor, lessonProgress, checkpointQuestions, resetCheckpoint, answerLesson, lessonStage, advanceLessonStage } from './lessons.js';
 import { lessonCoverage } from './lesson-coverage.js';
+import { needsMissingContext } from './lesson-checkpoints.js';
 
-export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, generateQuiz, generateExam, gradeExam, practiceOral }) {
+export function createLessonView({ activeCourse, persist, showPage, renderText, generateLesson, generateQuiz, generateExam, replaceExamQuestion, gradeExam, practiceOral }) {
   const page = document.createElement('section'); page.id = 'page-lesson'; page.className = 'page'; page.hidden = true;
   const panel = document.getElementById('course-panel'); panel.insertBefore(page, panel.querySelector('footer'));
   let selectedId, selectedTitle;
@@ -134,6 +135,10 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
     const index = exam.index, question = exam.questions[index], answered = exam.answers[index];
     element('p', `Eksamensspørgsmål ${index + 1} af 5`, panel, 'eyebrow');
     element('h3', question.question, panel);
+    if (!answered) {
+      if (needsMissingContext(question.question)) element('p', 'Dette spørgsmål ser ud til at henvise til kode eller et eksempel, som ikke vises. Du kan få et nyt spørgsmål om samme område.', panel, 'hint');
+      button(generating ? 'Laver nyt spørgsmål …' : needsMissingContext(question.question) ? 'Spørgsmålet mangler kontekst · Lav et nyt' : 'Lav et andet spørgsmål', panel, () => replaceCurrentExamQuestion(course, exam, index, answer.value), 'secondary').disabled = generating;
+    }
     if (answered) {
       element('p', `Dit svar: ${answered.answer}`, panel);
       element('p', `Feedback: ${answered.grade.feedback}`, panel);
@@ -155,6 +160,20 @@ export function createLessonView({ activeCourse, persist, showPage, renderText, 
       } catch (error) { generationError = error.message || 'Feedback kunne ikke laves. Prøv igen.'; }
       finally { generating = false; render(); }
     };
+  }
+  async function replaceCurrentExamQuestion(course, exam, index, draft) {
+    if (generating) return;
+    const id = selectedId, title = selectedTitle;
+    const previous = [...(exam.replacedQuestions || []), ...exam.questions.map(item => item.question)];
+    exam.draft = draft; persist();
+    generating = true; generationError = ''; render();
+    try {
+      const question = await replaceExamQuestion(id, title, index, previous);
+      if (activeCourse() !== course || selectedId !== id || exam.index !== index) return;
+      exam.replacedQuestions ??= []; exam.replacedQuestions.push(exam.questions[index].question);
+      exam.questions[index] = question; exam.draft = ''; persist();
+    } catch (error) { generationError = error.message || 'Et nyt spørgsmål kunne ikke laves. Prøv igen.'; }
+    finally { generating = false; if (selectedId === id) render(); }
   }
   async function createExam() {
     if (generating) return;

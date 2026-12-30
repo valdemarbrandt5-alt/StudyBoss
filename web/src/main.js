@@ -4,7 +4,7 @@ import { readingPlan } from './reading-plan.js';
 import { lessonFor, lessonStage } from './lessons.js';
 import { createLessonView } from './lesson-view.js';
 import { LESSON_SCHEMA, parseGeneratedLesson } from './generated-lesson.js';
-import { QUIZ_SCHEMA, EXAM_SCHEMA, EXAM_GRADE_SCHEMA, parseQuiz, parseExam, parseExamGrade } from './lesson-checkpoints.js';
+import { QUIZ_SCHEMA, EXAM_SCHEMA, EXAM_SINGLE_SCHEMA, EXAM_GRADE_SCHEMA, parseQuiz, parseExam, parseExamQuestion, parseExamGrade } from './lesson-checkpoints.js';
 import { lessonCoverage } from './lesson-coverage.js';
 import { TRAINING_BATCH_SCHEMA, parsePreparedTraining, takePreparedQuestion } from './prepared-training.js';
 import { LEVELS, difficultyOf, levelKey, levelAttempts, nextLevelQuestion, gradeChoice, finishAIQuestion, workedStepsFor } from './difficulty.js';
@@ -694,9 +694,25 @@ async function buildExamCheckpoint(course, id, title, allowBatch = false) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1800, schema: EXAM_SCHEMA, maxTokens: 2600, allowBatch,
       query: `Lav fem svære, forskellige mundtlige eksamensspørgsmål om ${title}. Dæk disse fem områder: ${areas}`,
-      task: 'Returner kun JSON med questions: præcis fem objekter med question og expectedAnswer. Ét åbent spørgsmål pr. område i rækkefølge. Spørg på engelsk, så den studerende kan øve eksamenssproget. Bed om forklaring, sammenligning, begrundelse eller anvendelse i et AI-system. expectedAnswer skrives på engelsk med de centrale faglige pointer i 2-4 korte sætninger. Brug kun forhold fra materialet.' }, () => {});
+      task: 'Returner kun JSON med questions: præcis fem objekter med question og expectedAnswer. Ét åbent spørgsmål pr. område i rækkefølge. Spørg på engelsk, så den studerende kan øve eksamenssproget. Hvert spørgsmål skal være selvstændigt og besvarligt uden kode, figurer eller eksempler, som ikke vises i spørgsmålet. Skriv aldrig "provided", "shown" eller "above". Bed om forklaring, sammenligning, begrundelse eller anvendelse i et AI-system. expectedAnswer skrives på engelsk med de centrale faglige pointer i 2-4 korte sætninger. Brug kun forhold fra materialet.' }, () => {});
     if (!result || result.partial) lastError = new Error('Eksamensspørgsmålene blev afbrudt. Prøv igen.');
     else { try { return parseExam(result.text); } catch (error) { lastError = error; } }
+    if (!state.engine || state.stop) break;
+  }
+  throw lastError;
+}
+async function replaceExamCheckpointQuestion(course, id, title, index, previous) {
+  const skill = skillsForCourse(course).find(item => item.id === id);
+  const documents = topicDocuments(course.documents, skill);
+  if (!documents.length) throw new Error('Der mangler fagligt materiale til et nyt spørgsmål.');
+  const focus = lessonCoverage(id)?.[index] || title;
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await generate({ topic: title, documents, requireMaterial: true, materialBudget: 1500, schema: EXAM_SINGLE_SCHEMA, maxTokens: 900,
+      query: `Lav ét nyt svært mundtligt spørgsmål på engelsk om ${focus}. Undgå disse spørgsmål: ${previous.map(q => q.slice(0, 100)).join(' / ').slice(0, 800)}`,
+      task: 'Returner kun JSON med question og expectedAnswer. Spørgsmålet skal være selvstændigt: alle nødvendige oplysninger skal stå i selve spørgsmålet. Henvis ikke til en kodeblok, URL, figur eller et eksempel, der ikke vises. Skriv ikke "provided", "shown", "above" eller "following". Bed om forklaring, sammenligning eller anvendelse. expectedAnswer skal give faglige hovedpointer i 2-4 engelske sætninger baseret på materialet.' }, () => {});
+    if (!result || result.partial) lastError = new Error('Det nye spørgsmål blev afbrudt. Prøv igen.');
+    else { try { return parseExamQuestion(result.text, previous); } catch (error) { lastError = error; } }
     if (!state.engine || state.stop) break;
   }
   throw lastError;
@@ -719,6 +735,7 @@ const openLesson = createLessonView({ activeCourse, persist, showPage, renderTex
   generateLesson: (id, title, plannedIndex) => buildGeneratedLesson(activeCourse(), id, title, false, plannedIndex),
   generateQuiz: buildCheckpointQuiz,
   generateExam: (id, title) => buildExamCheckpoint(activeCourse(), id, title),
+  replaceExamQuestion: (id, title, index, previous) => replaceExamCheckpointQuestion(activeCourse(), id, title, index, previous),
   gradeExam: gradeExamCheckpoint
 });
 const lessonButton = document.createElement('button'); lessonButton.id = 'prepare-lessons'; lessonButton.type = 'button'; lessonButton.className = 'secondary'; lessonButton.textContent = 'Lav Læs og forstå til alle emner';

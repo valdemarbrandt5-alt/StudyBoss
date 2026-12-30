@@ -12,6 +12,11 @@ export const EXAM_SCHEMA = {
   } } }, required: ['questions'], additionalProperties: false
 };
 
+export const EXAM_SINGLE_SCHEMA = {
+  type: 'object', properties: { question: { type: 'string' }, expectedAnswer: { type: 'string' } },
+  required: ['question', 'expectedAnswer'], additionalProperties: false
+};
+
 export const EXAM_GRADE_SCHEMA = {
   type: 'object', properties: { correct: { type: 'boolean' }, feedback: { type: 'string' }, modelAnswer: { type: 'string' } },
   required: ['correct', 'feedback', 'modelAnswer'], additionalProperties: false
@@ -19,6 +24,8 @@ export const EXAM_GRADE_SCHEMA = {
 
 const key = value => String(value).toLocaleLowerCase('da').replace(/[^\p{L}\p{N}]/gu, '');
 const valid = (value, min, max) => typeof value === 'string' && value.trim().length >= min && value.length <= max;
+export const needsMissingContext = question => /\b(?:provided|shown|above|below|attached|following|displayed|in the example|in the code snippet|in the lecture)\b/i.test(question);
+const validExamQuestion = q => valid(q?.question, 15, 350) && valid(q.expectedAnswer, 40, 1000) && !needsMissingContext(q.question);
 
 export function parseQuiz(text, previous = []) {
   let value; try { value = JSON.parse(text); } catch { throw new Error('AI’en gav ikke fem færdige spørgsmål.'); }
@@ -36,9 +43,15 @@ export function parseQuiz(text, previous = []) {
 export function parseExam(text) {
   let value; try { value = JSON.parse(text); } catch { throw new Error('AI’en gav ikke fem færdige eksamensspørgsmål.'); }
   const questions = value?.questions;
-  if (!Array.isArray(questions) || questions.length !== 5 || !questions.every(q => valid(q?.question, 15, 350) && valid(q.expectedAnswer, 40, 1000))
+  if (!Array.isArray(questions) || questions.length !== 5 || !questions.every(validExamQuestion)
     || new Set(questions.map(q => key(q.question))).size !== 5) throw new Error('AI’en gav ikke fem brugbare eksamensspørgsmål.');
   return questions;
+}
+
+export function parseExamQuestion(text, previous = []) {
+  let value; try { value = JSON.parse(text); } catch { throw new Error('AI’en gav ikke et færdigt spørgsmål.'); }
+  if (!validExamQuestion(value) || previous.some(question => key(question) === key(value.question))) throw new Error('AI’en gav ikke et selvstændigt nyt spørgsmål.');
+  return value;
 }
 
 export function parseExamGrade(text) {
